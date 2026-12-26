@@ -1,8 +1,8 @@
 # 金渐层大环岛：1猫·7区·48地标·36任务·180收藏的昼夜开放世界
 
 [![make.fun](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
-[![rank](https://make.fun/badge/best-open-world-game-20261224-0000/OWNER/REPO/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
-[![reward](https://make.fun/badge/best-open-world-game-20261224-0000/OWNER/REPO/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
+[![rank](https://make.fun/badge/best-open-world-game-20261224-0000/hj545681581-ai/golden-cat-open-world/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
+[![reward](https://make.fun/badge/best-open-world-game-20261224-0000/hj545681581-ai/golden-cat-open-world/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
 
 单文件离线开放世界。扮演戴深蓝小鹿围兜的金渐层猫邮差，步行、骑电驴、驾帆船、
 乘滑翔翼与环岛火车穿越港湾镇、向日葵农场、松针森林、红岩峡谷、雪线村、
@@ -23,5 +23,5 @@ M 大地图，J 任务日志，U 图鉴升级，B 买升级，H 帮助。进度�
 
 本作品为 make.fun 免费比赛
 [Make the best open world game](https://make.fun/bounty/best-open-world-game-20261224-0000)
-的参赛作品，MIT 许可。仓库 About 需设 homepage 为该比赛页、topics 含 makefun；
-上方徽章链接中的 OWNER/REPO 在建仓后替换为实际仓库名。
+的参赛作品，MIT 许可。仓库 About 已设 homepage 为该比赛页、topics 含 makefun；
+上方徽章链接已指向 hj545681581-ai/golden-cat-open-world。
