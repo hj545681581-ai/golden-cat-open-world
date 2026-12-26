@@ -1,582 +1,1133 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>金渐层大环岛：1猫·7区·48地标·36任务·180收藏的昼夜开放世界</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golden Cat Ring Island - 1 Cat, 7 Zones, 48 Landmarks, 36 Quests, 180 Finds</title>
 <style>
-  html,body{margin:0;padding:0;background:#10233f;height:100%;overflow:hidden}
-  #c{display:block;margin:0 auto;background:#7ec8e3}
+  html,body{margin:0;padding:0;background:#17324a;height:100%;overflow:hidden}
+  #wrap{display:flex;align-items:center;justify-content:center;height:100%}
+  canvas{background:#7ec8e3;box-shadow:0 12px 48px rgba(0,0,0,.45);border-radius:10px}
 </style>
 </head>
 <body>
-<canvas id="c" width="1600" height="900"></canvas>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
 <script>
 'use strict';
-/* =====================================================================
-   《金渐层大环岛》单文件离线开放世界（灰盒 v0.9，Round2 先行评审版）
-   模块：DATA 数据表 / WORLDGEN 地形 / STATE 存档状态 / INPUT 输入
-         UPDATE 移动·载具·NPC·昼夜天气 / RENDER 世界·角色·HUD / UI 面板
-   内容：7 区 · 48 地标 · 36 任务 · 180 收藏 · 72 实体 · 4 类载具
-         18 升级 · 昼夜 + 5 天气 · 3 结局计数。无网络、无外部素材。
-   操作：WASD/方向键移动，Shift 冲刺，E 互动/上下载具，G 滑翔，
-         M 大地图，J 任务日志，U 图鉴升级，H 帮助。
-   ===================================================================== */
-const cv = document.getElementById('c');
+/* Golden Cat Ring Island.
+   One golden British-shorthair cat courier, seven zones around a ring
+   island, 48 landmarks, 36 delivery quests, 180 collectibles, day and
+   night, five weathers, five ways to travel, one thieving crow.
+   Single file, offline, keyboard and touch. Progress autosaves. */
+const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
-const W = 1600, H = 900, WORLD = 4096;
+const W = 1280, H = 720;
+const WORLD_W = 5600, WORLD_H = 3400;
+const TAU = Math.PI * 2;
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function dist(x1, y1, x2, y2) { const dx = x2 - x1, dy = y2 - y1; return Math.sqrt(dx * dx + dy * dy); }
+function angDiff(a, b) { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
+/* Deterministic seed so every player sails the same island. */
+let seedState = 20261227;
+function rnd() { seedState = (seedState * 1664525 + 1013904223) >>> 0; return seedState / 4294967296; }
+function rndRange(a, b) { return a + rnd() * (b - a); }
+function pick(arr) { return arr[Math.floor(rnd() * arr.length) % arr.length]; }
 
-/* ---------------- DATA ---------------- */
+/* ---------------- zones ---------------- */
 const ZONES = [
-  {name:'港湾镇',     x:2048, y:3300, c:'#8fd07a', roof:'#e4572e'},
-  {name:'向日葵农场', x:1050, y:2700, c:'#cfe07a', roof:'#f2a541'},
-  {name:'松针森林',   x:950,  y:1500, c:'#6db56d', roof:'#7a4a21'},
-  {name:'红岩峡谷',   x:1900, y:950,  c:'#e0a06a', roof:'#b3402a'},
-  {name:'雪线村',     x:3000, y:1100, c:'#eef4f8', roof:'#4a7fb5'},
-  {name:'湿地芦苇海', x:3250, y:2350, c:'#9fd0a8', roof:'#2e8b74'},
-  {name:'火山温泉岛', x:2550, y:2050, c:'#c9a189', roof:'#5b3a5e'},
+  { name: 'Harbor Town',   cx: 1050, cy: 2550, r: 780, ground: '#e8d8a8', grass: '#9ccb6b', wall: '#f4e3c1', roof: '#c65b4e', accent: '#2e7fa8' },
+  { name: 'Sunflower Farm',cx: 1150, cy: 1250, r: 760, ground: '#f2df9e', grass: '#b5d66d', wall: '#f7ecd2', roof: '#a9713f', accent: '#e9a13b' },
+  { name: 'Pine Forest',   cx: 2350, cy: 780,  r: 800, ground: '#cfe3b4', grass: '#6fae5e', wall: '#e6d7b8', roof: '#5d7d4a', accent: '#2f6b4f' },
+  { name: 'Redrock Canyon',cx: 3750, cy: 850,  r: 800, ground: '#eec39a', grass: '#d9a05f', wall: '#f6ddba', roof: '#b5502f', accent: '#8c3b24' },
+  { name: 'Snowline Village',cx: 4750, cy: 1400, r: 760, ground: '#eef4f8', grass: '#cfe0ea', wall: '#fdf6ec', roof: '#7a4a3a', accent: '#4a7fa5' },
+  { name: 'Reed Wetland',  cx: 4550, cy: 2600, r: 800, ground: '#cfe0b8', grass: '#7fb069', wall: '#f1e6c8', roof: '#6b8f5a', accent: '#3d8b8b' },
+  { name: 'Volcano Spa Isle',cx: 2800, cy: 2750, r: 820, ground: '#e6cfae', grass: '#a8b56b', wall: '#f8ead0', roof: '#93392e', accent: '#e07a3f' }
 ];
+function zoneAt(x, y) {
+  let best = 0, bd = 1e18;
+  for (let i = 0; i < ZONES.length; i++) {
+    const d = dist(x, y, ZONES[i].cx, ZONES[i].cy) - ZONES[i].r * 0.35;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+/* Island silhouette: a fat ring (annulus) around a lagoon, plus the
+   volcano isle in the middle-south. Land test drives boats and roads. */
+function isLand(x, y) {
+  const cx = WORLD_W / 2, cy = WORLD_H / 2;
+  const dx = (x - cx) / 2650, dy = (y - cy) / 1550;
+  const ring = dx * dx + dy * dy;
+  if (ring < 1.0 && ring > 0.16) return true;
+  if (dist(x, y, 2800, 2750) < 620) return true;      // volcano isle
+  if (dist(x, y, 2800, 1700) < 300) return true;      // lagoon heart islet
+  return false;
+}
+function isWater(x, y) { return !isLand(x, y); }
+
+/* ---------------- landmarks: 48 named places ---------------- */
+const LANDMARK_KINDS = ['lighthouse', 'clocktower', 'windmill', 'bridge', 'shrine', 'market',
+  'station', 'observatory', 'bakery', 'library', 'dock', 'garden'];
 const LANDMARK_NAMES = [
-  ['猫邮局','鱼市','港湾灯塔','钟楼','船坞','彩虹桥','旧仓库'],
-  ['大风车','谷仓','南瓜迷宫','蜂蜜站','稻草人广场','灌溉渠','向日葵邮筒'],
-  ['树屋邮局','蘑菇圈','瀑布','猎人小屋','萤火虫洞','古松祭坛','瞭望塔'],
-  ['红岩拱门','矿车站','恐龙化石','吊桥','岩画墙','回声谷'],
-  ['滑雪缆车','冰湖','雪人邮筒','极光台','温泉小屋','冰晶洞','雪线邮局'],
-  ['荷花码头','观鸟塔','沉船','芦苇迷宫','萤火浮桥','青蛙合唱台','湿地邮局'],
-  ['黑沙滩','熔岩管','温泉池','火山观测站','星尘祭坛','终局灯塔','火山邮局'],
-]; // 7+7+7+6+7+7+7 = 48
-const TASK_DEFS = [
-  ['主线','丢失的围兜扣','送达'],['主线','农场停电急件','送达'],['主线','森林迷路信','救援'],
-  ['主线','峡谷矿车零件','收集'],['主线','雪夜急件','竞速'],['主线','湿地沉船信物','收集'],
-  ['主线','火山星尘','收集'],['主线','暴风雨灯塔','送达'],
-  ['支线','鱼市晨送','送达'],['支线','找走失小猫','救援'],['支线','修大风车','修复'],
-  ['支线','钓鱼比赛','竞速'],['支线','向日葵拍照','拍照'],['支线','护送小鸭','护送'],
-  ['支线','收集蜂蜜','收集'],['支线','蘑菇圈夜信','送达'],['支线','瀑布明信片','拍照'],
-  ['支线','矿车竞速','竞速'],['支线','化石拓印','拍照'],['支线','冰湖急救包','救援'],
-  ['支线','极光观测记录','拍照'],['支线','雪人围巾','送达'],['支线','荷花种子','收集'],
-  ['支线','观鸟计数','拍照'],['支线','青蛙合唱门票','送达'],['支线','温泉毛巾','送达'],
-  ['支线','黑沙滩贝壳','收集'],['支线','熔岩管探路','救援'],
-  ['事件','乌鸦抢信','救援'],['事件','野猪堵路','护送'],['事件','彩虹宝箱','收集'],
-  ['事件','流星雨许愿','拍照'],['事件','集市限时单','竞速'],['事件','搁浅小船','救援'],
-  ['事件','迷雾求救','救援'],['事件','温泉喷发','拍照'],
-]; // 8 主线 + 20 支线 + 8 事件 = 36
-const COLLECT_TYPES = [
-  {name:'铃铛币', n:60, c:'#ffd94d'}, {name:'明信片', n:40, c:'#ff9fb2'},
-  {name:'鱼类图鉴', n:40, c:'#6fd3e7'}, {name:'星尘碎片', n:40, c:'#c9a7ff'},
-]; // 180
-const UPGRADES = ['大背包','疾风爪','耐力围兜','船帆+','滑翔翼+','夜视绿眼','雨靴','雪地爪套',
-  '铃铛威慑','鱼干袋','地图记忆','天气抗性','电驴电池','电驴轮胎','船体加固','气流感知',
-  '邮差徽章','星尘护符']; // 18
-const WEATHERS = ['晴','雨','雾','雪','彩虹'];
-const NPC_LINES = ['今天的信到了吗？','灯塔今晚会亮吗？','围兜真好看！','小心乌鸦抢信！',
-  '温泉那边有星尘。','火车快到站啦。','向日葵开了！','雪线村下雪了。'];
-
-/* ---------------- WORLDGEN（确定性种子） ---------------- */
-function rng(seed){ let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
-const rand = rng(20261225);
-function islandR(x, y){ // 猫爪形环岛：主岛 + 四个趾岛
-  const blobs = [[2048,2100,1650],[1050,900,520],[1900,650,560],[2850,750,540],[3550,1300,500]];
-  let d = 1e9;
-  for (const [bx,by,br] of blobs){ const dd = Math.hypot(x-bx,y-by) - br; if (dd < d) d = dd; }
-  return d + Math.sin(x*0.004)*70 + Math.cos(y*0.005)*70;
-}
-const isLand = (x,y) => islandR(x,y) < 0;
-function zoneAt(x,y){ let bi=0,bd=1e18; ZONES.forEach((z,i)=>{const d=(x-z.x)**2+(y-z.y)**2; if(d<bd){bd=d;bi=i;}}); return bi; }
-
+  'Rainbow Bridge', 'Harbor Lighthouse', 'Fish Market', 'Clock Tower', 'Seagull Dock', 'Anchor Bakery', 'Tide Library',
+  'Sunflower Maze', 'Old Windmill', 'Bee Garden', 'Pumpkin Barn', 'Farm Station', 'Honey Shrine', 'Scarecrow Field',
+  'Pine Observatory', 'Mushroom Hollow', 'Owl Library', 'Forest Shrine', 'Firefly Bridge', 'Woodcutter Market', 'Canopy Station',
+  'Echo Canyon', 'Redrock Arch', 'Cactus Garden', 'Miner Market', 'Canyon Station', 'Sunset Shrine', 'Fossil Library',
+  'Snowline Cable Car', 'Ice Bakery', 'Aurora Observatory', 'Ski Station', 'Frozen Dock', 'Pinecone Market', 'Star Shrine',
+  'Firefly Boardwalk', 'Lotus Dock', 'Reed Market', 'Frog Chorus Stage', 'Mist Shrine', 'Heron Library', 'Boat Station',
+  'Lava Tube Gate', 'Hot Spring Spa', 'Ember Market', 'Volcano Observatory', 'Ash Garden', 'Cat Post Office'
+];
 const landmarks = [];
-LANDMARK_NAMES.forEach((names, zi) => names.forEach((name, i) => {
-  const a = (i / names.length) * Math.PI * 2 + zi * 0.7;
-  const r = i === 0 ? 0 : 260 + (i % 3) * 150;
-  let x = ZONES[zi].x + Math.cos(a) * r, y = ZONES[zi].y + Math.sin(a) * r * 0.8;
-  if (!isLand(x,y)){ x = ZONES[zi].x + (x-ZONES[zi].x)*0.45; y = ZONES[zi].y + (y-ZONES[zi].y)*0.45; }
-  landmarks.push({name, zone:zi, x, y, visited:false});
-}));
-const tasks = TASK_DEFS.map((t,i)=>({kind:t[0], name:t[1], type:t[2],
-  target:(i*7+3)%48, reward:20+(i%5)*10, done:false}));
-const collectibles = [];
-COLLECT_TYPES.forEach((ct,ti)=>{ for(let i=0;i<ct.n;i++){ let x,y,tries=0;
-  do { x=300+rand()*3500; y=300+rand()*3500; tries++; } while(!isLand(x,y) && tries<40);
-  collectibles.push({type:ti,x,y,got:false}); }});
-const npcs = Array.from({length:36},(_,i)=>{ const lm=landmarks[i%48];
-  return {x:lm.x+40-rand()*80, y:lm.y+50-rand()*60, home:lm, ph:rand()*6.28, c:['#f4a259','#8ecae6','#e5989b','#b7b7a4','#ffcdb2'][i%5]}; });
-const crows = Array.from({length:12},(_,i)=>({x:600+rand()*3000,y:600+rand()*3000,ph:rand()*6.28}));
-const boars = Array.from({length:12},(_,i)=>{ const z=ZONES[i%7]; return {x:z.x+200-rand()*400,y:z.y+200-rand()*400,ph:rand()*6.28}; });
-const trees = [];
-for (let i=0;i<900;i++){ const x=250+rand()*3600, y=250+rand()*3600;
-  if (isLand(x,y)) trees.push({x,y,s:0.7+rand()*0.9,z:zoneAt(x,y)}); }
+(function buildLandmarks() {
+  for (let i = 0; i < LANDMARK_NAMES.length; i++) {
+    const zoneIndex = Math.min(ZONES.length - 1, Math.floor(i / 7));
+    const zone = ZONES[zoneIndex];
+    let x = zone.cx, y = zone.cy, tries = 0;
+    do {
+      const a = rnd() * TAU, r = rndRange(120, zone.r * 0.72);
+      x = clamp(zone.cx + Math.cos(a) * r, 160, WORLD_W - 160);
+      y = clamp(zone.cy + Math.sin(a) * r * 0.78, 160, WORLD_H - 160);
+      tries++;
+    } while (!isLand(x, y) && tries < 60);
+    landmarks.push({
+      id: i, name: LANDMARK_NAMES[i], kind: LANDMARK_KINDS[i % LANDMARK_KINDS.length],
+      x: x, y: y, zone: zoneIndex, visited: false, seed: rnd() * 1000
+    });
+  }
+  /* The post office anchors the south shore where the story starts. */
+  const post = landmarks[landmarks.length - 1];
+  post.x = 2800; post.y = 2920; post.zone = 6; post.kind = 'market';
+})();
 
-/* ---------------- STATE ---------------- */
-const S = {
-  px:2048, py:3180, vx:0, vy:0, face:1, walkPh:0, mode:'walk', // walk|scooter|boat|glider|train
-  coins:60, stamina:100, taskIdx:0, time:0.32, weather:0, weatherT:0, // time 0..1 一天
-  panel:null, toast:'WASD 移动 · E 互动 · M 地图 · J 日志 · U 图鉴升级 · H 帮助', toastT:9,
-  scooter:{x:2110,y:3220}, boat:{x:2048,y:3840}, trainA:0, gliderT:0, upgrades:0,
-  collected:[0,0,0,0], landmarksSeen:0, tasksDone:0, endings:0, zoneBanner:0, lastZone:-1,
+/* ---------------- collectibles: 180 finds ---------------- */
+const FIND_KINDS = [
+  { name: 'golden bell', color: '#f2c14e' }, { name: 'sea shell', color: '#f6c9d4' },
+  { name: 'pine cone', color: '#9a6a44' }, { name: 'crystal', color: '#9fd8e8' },
+  { name: 'stamp', color: '#e88ca0' }, { name: 'feather', color: '#e8eef2' }
+];
+const finds = [];
+(function buildFinds() {
+  for (let i = 0; i < 180; i++) {
+    let x = 0, y = 0, tries = 0;
+    do { x = rndRange(140, WORLD_W - 140); y = rndRange(140, WORLD_H - 140); tries++; }
+    while (!isLand(x, y) && tries < 80);
+    finds.push({ id: i, x: x, y: y, kind: i % FIND_KINDS.length, taken: false, bob: rnd() * TAU });
+  }
+})();
+
+/* ---------------- quests: 36 deliveries ---------------- */
+const QUEST_TYPES = ['deliver', 'race', 'rescue', 'photo', 'collect', 'escort', 'crow-chase'];
+const QUEST_LINES = [
+  'A parcel of warm milk buns, still steaming.',
+  'Urgent: one love letter, handle with paws.',
+  'A jar of fireflies for the night market.',
+  'Birthday cake. Do not sit on it. Again.',
+  'A map that only makes sense upside down.',
+  'Fresh fish, wrapped twice. The crow knows.',
+  'A tiny umbrella for a very proud frog.',
+  'Seeds for the sunflower maze, sorted by hope.'
+];
+const quests = [];
+(function buildQuests() {
+  for (let i = 0; i < 36; i++) {
+    const from = landmarks[Math.floor(rnd() * landmarks.length)];
+    let to = landmarks[Math.floor(rnd() * landmarks.length)];
+    if (to === from) to = landmarks[(from.id + 7) % landmarks.length];
+    quests.push({
+      id: i, type: QUEST_TYPES[i % QUEST_TYPES.length],
+      tier: i < 8 ? 'main' : (i < 28 ? 'side' : 'event'),
+      from: from.id, to: to.id, line: QUEST_LINES[i % QUEST_LINES.length],
+      reward: 20 + (i % 5) * 10, state: 'open', timeLeft: 0
+    });
+  }
+})();
+
+/* ---------------- upgrades: 18 ---------------- */
+const UPGRADES = [
+  'Bigger mailbag', 'Padded paws', 'Swift scooter', 'Sail trim', 'Glider silk',
+  'Bell polish', 'Rain cape', 'Snow boots', 'Lantern collar', 'Crow decoy',
+  'Turbo bell', 'Map memory', 'Snack pocket', 'Feather charm', 'Tide chart',
+  'Ember scarf', 'Star compass', 'Golden stamp'
+].map(function (name, i) { return { name: name, cost: 60 + i * 35, owned: false }; });
+
+/* ---------------- scenery: trees, houses, rocks, lamps ---------------- */
+const scenery = [];
+(function buildScenery() {
+  for (let i = 0; i < 900; i++) {
+    const x = rndRange(80, WORLD_W - 80), y = rndRange(80, WORLD_H - 80);
+    if (!isLand(x, y)) continue;
+    const z = zoneAt(x, y);
+    let kind = 'tree';
+    const roll = rnd();
+    if (roll < 0.16) kind = 'house'; else if (roll < 0.30) kind = 'rock';
+    else if (roll < 0.40) kind = 'flower'; else if (roll < 0.46) kind = 'lamp';
+    else if (z === 4 && roll < 0.75) kind = 'pine';
+    else if (z === 3 && roll < 0.70) kind = 'cactus';
+    else if (z === 1 && roll < 0.72) kind = 'sunflower';
+    scenery.push({ x: x, y: y, kind: kind, zone: z, s: rndRange(0.75, 1.35), seed: rnd() * 1000 });
+  }
+  scenery.sort(function (a, b) { return a.y - b.y; });
+})();
+const clouds = [];
+for (let i = 0; i < 26; i++) clouds.push({ x: rndRange(0, WORLD_W), y: rndRange(0, WORLD_H), s: rndRange(0.7, 1.8), v: rndRange(4, 11) });
+const npcs = [];
+const NPC_NAMES = ['Miso', 'Pudding', 'Captain Gull', 'Old Turtle', 'Frog Postman', 'Bee Keeper Bea', 'Snow Fox', 'Ember Imp'];
+for (let i = 0; i < NPC_NAMES.length; i++) {
+  const lm = landmarks[i * 5 % landmarks.length];
+  npcs.push({ name: NPC_NAMES[i], x: lm.x + 60, y: lm.y + 40, homeX: lm.x + 60, homeY: lm.y + 40, phase: rnd() * TAU, hue: i });
+}
+/* ---------------- game state ---------------- */
+const player = {
+  x: 2800, y: 3000, vx: 0, vy: 0, face: -Math.PI / 2, mode: 'walk',
+  coins: 60, bells: 0, carrying: -1, stamina: 100
 };
-function save(){ try{ localStorage.setItem('jinjiancheng-save', JSON.stringify(
-  {coins:S.coins,taskIdx:S.taskIdx,tasksDone:S.tasksDone,collected:S.collected,upgrades:S.upgrades})); }catch(e){} }
-function load(){ try{ const d=JSON.parse(localStorage.getItem('jinjiancheng-save')||'null');
-  if(d){ S.coins=d.coins; S.taskIdx=d.taskIdx; S.tasksDone=d.tasksDone; S.collected=d.collected; S.upgrades=d.upgrades; } }catch(e){} }
-load();
-
-/* 截图摆位：?shot=1..4 确定性场景（实机同一渲染管线） */
-const shot = (typeof location !== 'undefined' && /[?&]shot=([1-4])/.test(location.search||''))
-  ? +RegExp.$1 : 0;
-if (shot === 1){ S.px=2048; S.py=3180; S.mode='scooter'; S.time=0.72; S.weather=0; S.toastT=0; }
-if (shot === 2){ S.px=3000; S.py=1050; S.mode='glider'; S.gliderT=20; S.time=0.02; S.weather=3; S.panel='map'; S.toastT=0; S.camOff=430; }
-if (shot === 3){ S.px=3640; S.py=2620; S.mode='boat'; S.boat={x:3640,y:2620}; S.time=0.42; S.weather=1; S.taskIdx=28; S.toastT=0; }
-if (shot === 4){ S.px=2550; S.py=1980; S.mode='walk'; S.time=0.80; S.weather=0; S.panel='upgrades'; S.toastT=0; S.camOff=430;
-  S.collected=[38,21,17,12]; S.landmarksSeen=31; S.tasksDone=19; S.upgrades=9; }
-if (shot) { S.landmarksSeen = Math.max(S.landmarksSeen, 12); S.tasksDone = Math.max(S.tasksDone, 6); }
-
-/* ---------------- INPUT ---------------- */
+const game = {
+  t: 0, dayT: 0.32, weather: 'sunny', weatherT: 90,
+  panel: 'none', message: 'Welcome to Ring Island, little postcat!',
+  messageT: 6, questsDone: 0, findsGot: 0, landmarksSeen: 0,
+  crow: { x: 3200, y: 2400, state: 'circle', t: 0, stolen: 0 },
+  ending: '', started: true
+};
+const WEATHERS = ['sunny', 'cloudy', 'rain', 'snow', 'rainbow'];
 const keys = {};
-if (typeof addEventListener !== 'undefined'){
-  addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true;
-    if (e.key==='e'||e.key==='E') interact();
-    if (e.key==='g'||e.key==='G') toggleGlider();
-    if (e.key==='m'||e.key==='M') S.panel = S.panel==='map'?null:'map';
-    if (e.key==='j'||e.key==='J') S.panel = S.panel==='journal'?null:'journal';
-    if (e.key==='u'||e.key==='U') S.panel = S.panel==='upgrades'?null:'upgrades';
-    if (e.key==='h'||e.key==='H') S.panel = S.panel==='help'?null:'help';
-    if (e.key==='b'||e.key==='B') buyUpgrade();
-  });
-  addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+let touchVec = null;
+function saveGame() {
+  try {
+    localStorage.setItem('golden-cat-ring-island', JSON.stringify({
+      x: player.x, y: player.y, coins: player.coins, bells: player.bells,
+      questsDone: game.questsDone, findsGot: game.findsGot,
+      taken: finds.filter(function (f) { return f.taken; }).map(function (f) { return f.id; }),
+      seen: landmarks.filter(function (l) { return l.visited; }).map(function (l) { return l.id; }),
+      done: quests.filter(function (q) { return q.state === 'done'; }).map(function (q) { return q.id; }),
+      owned: UPGRADES.filter(function (u) { return u.owned; }).map(function (u) { return u.name; })
+    }));
+  } catch (e) { /* private mode: play on without saving */ }
 }
-function toast(msg){ S.toast = msg; S.toastT = 4; }
-function buyUpgrade(){ if (S.upgrades>=18) return toast('18 项升级已全满');
-  const cost = 30 + S.upgrades*15;
-  if (S.coins < cost) return toast('铃铛币不足，需要 '+cost);
-  S.coins -= cost; S.upgrades++; toast('已升级：'+UPGRADES[S.upgrades-1]); save(); }
-function toggleGlider(){ if (S.mode==='glider'){ S.mode='walk'; toast('滑翔结束，落地'); }
-  else if (S.mode==='walk'){ S.mode='glider'; S.gliderT=14+S.upgrades; toast('滑翔翼展开！借气流跨越峡谷'); } }
-function nearest(list, maxD){ let best=null,bd=maxD;
-  for (const o of list){ const d=Math.hypot(o.x-S.px,o.y-S.py); if(d<bd){bd=d;best=o;} } return best; }
-function interact(){
-  if (S.mode==='scooter'){ S.mode='walk'; S.scooter={x:S.px+30,y:S.py+10}; return toast('下车：猫爪小电驴'); }
-  if (S.mode==='boat'){ if (isLand(S.px,S.py-70)){ S.py-=70; S.mode='walk'; return toast('靠岸上岸'); }
-    return toast('还没靠岸，驶向陆地再按 E'); }
-  if (S.mode==='train'){ S.mode='walk'; return toast('在环岛小火车站下车'); }
-  if (S.mode==='glider') return toggleGlider();
-  const task = tasks[S.taskIdx];
-  if (task && !task.done){ const lm = landmarks[task.target];
-    if (Math.hypot(lm.x-S.px,lm.y-S.py) < 110){ task.done=true; S.tasksDone++; S.coins+=task.reward;
-      toast('任务完成《'+task.name+'》 +'+task.reward+' 铃铛币（'+S.tasksDone+'/36）');
-      if (S.tasksDone===8){ S.endings=1; toast('结局一：点亮灯塔！继续环岛送信'); }
-      if (S.tasksDone===36){ S.endings=2; toast('结局二：环岛邮差大师！'); }
-      S.taskIdx = tasks.findIndex(t=>!t.done); if (S.taskIdx<0) S.taskIdx=35; save(); return; } }
-  if (Math.hypot(S.scooter.x-S.px,S.scooter.y-S.py)<90){ S.mode='scooter'; return toast('骑上猫爪小电驴（E 下车）'); }
-  if (Math.hypot(S.boat.x-S.px,S.boat.y-S.py)<110){ S.mode='boat'; S.px=S.boat.x; S.py=S.boat.y; return toast('登上帆船（E 靠岸）'); }
-  const tz = trainPos();
-  if (Math.hypot(tz.x-S.px,tz.y-S.py)<120){ S.mode='train'; return toast('乘上环岛小火车（E 下车）'); }
-  const lm = nearest(landmarks, 120);
-  if (lm) return toast(lm.name+' · '+ZONES[lm.zone].name+(lm.visited?'（已打卡）':''));
-  toast('附近没有可互动目标，跟着猫爪路线走');
+function loadGame() {
+  try {
+    const raw = localStorage.getItem('golden-cat-ring-island');
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    player.x = s.x; player.y = s.y; player.coins = s.coins; player.bells = s.bells || 0;
+    game.questsDone = s.questsDone || 0; game.findsGot = s.findsGot || 0;
+    (s.taken || []).forEach(function (id) { if (finds[id]) finds[id].taken = true; });
+    (s.seen || []).forEach(function (id) { if (landmarks[id]) landmarks[id].visited = true; });
+    (s.done || []).forEach(function (id) { if (quests[id]) quests[id].state = 'done'; });
+    (s.owned || []).forEach(function (name) {
+      UPGRADES.forEach(function (u) { if (u.name === name) u.owned = true; });
+    });
+    game.landmarksSeen = landmarks.filter(function (l) { return l.visited; }).length;
+  } catch (e) { /* corrupted save: start fresh */ }
 }
-function trainPos(){ const a=S.trainA; return {x:2048+Math.cos(a)*1250, y:2100+Math.sin(a)*1250}; }
-
-/* ---------------- UPDATE ---------------- */
-let frame = 0;
-function update(dt){
-  frame++;
-  S.time = (S.time + dt/480) % 1;                 // 8 分钟昼夜循环
-  S.weatherT += dt;
-  if (S.weatherT > 75 && !shot){ S.weatherT=0; S.weather=(S.weather+1+Math.floor(rand()*3))%5;
-    toast('天气转'+WEATHERS[S.weather]); }
-  if (S.toastT>0) S.toastT-=dt;
-  S.trainA += dt*0.03;
-  if (S.mode==='train'){ const t=trainPos(); S.px=t.x; S.py=t.y; }
-  else {
-    let dx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
-    let dy=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
-    if (shot){ dx=0.6; dy=-0.25; }               // 截图场景保持行进姿态
-    const len=Math.hypot(dx,dy)||1; dx/=len; dy/=len;
-    const sprint=(keys['shift']&&S.stamina>0)?1.7:1;
-    const base={walk:230,scooter:520,boat:380,glider:460}[S.mode]||230;
-    const rainSlow=(S.weather===1&&S.mode==='scooter')?0.75:1;
-    const sp=base*sprint*rainSlow*(1+S.upgrades*0.01);
-    if (dx||dy){ if(dx) S.face=dx>0?1:-1; S.walkPh+=dt*(S.mode==='walk'?11:6);
-      const nx=S.px+dx*sp*dt, ny=S.py+dy*sp*dt;
-      const ok = S.mode==='glider' ? true
-        : S.mode==='boat' ? !isLand(nx,ny) : isLand(nx,ny);
-      if (ok){ S.px=nx; S.py=ny; }
-      else if (S.mode!=='boat' && isLand(nx,S.py)) S.px=nx;
-      else if (S.mode!=='boat' && isLand(S.px,ny)) S.py=ny;
-      S.stamina=Math.max(0,S.stamina-(sprint>1?dt*22:-dt*14));
-    } else S.stamina=Math.min(100,S.stamina+dt*16);
-    S.px=Math.max(80,Math.min(WORLD-80,S.px)); S.py=Math.max(80,Math.min(WORLD-80,S.py));
-    if (S.mode==='scooter') S.scooter={x:S.px,y:S.py};
-    if (S.mode==='boat') S.boat={x:S.px,y:S.py};
-    if (S.mode==='glider'){ S.gliderT-=dt; if(S.gliderT<=0){S.mode='walk';toast('滑翔落地');} }
+function say(text) { game.message = text; game.messageT = 5; }
+function activeQuest() {
+  for (let i = 0; i < quests.length; i++) if (quests[i].state === 'carrying') return quests[i];
+  return null;
+}
+function nearestLandmark(x, y, maxD) {
+  let best = null, bd = maxD;
+  for (let i = 0; i < landmarks.length; i++) {
+    const d = dist(x, y, landmarks[i].x, landmarks[i].y);
+    if (d < bd) { bd = d; best = landmarks[i]; }
   }
-  for (const n of npcs){ n.ph+=dt*0.7;
-    n.x=n.home.x+Math.sin(n.ph)*70; n.y=n.home.y+55+Math.cos(n.ph*0.8)*36; }
-  for (const c of crows){ c.ph+=dt; c.x+=Math.cos(c.ph)*dt*60; c.y+=Math.sin(c.ph*1.3)*dt*45; }
-  for (const b of boars){ b.ph+=dt*0.5; b.x+=Math.cos(b.ph)*dt*40; b.y+=Math.sin(b.ph)*dt*30; }
-  for (const col of collectibles){ if(!col.got && Math.hypot(col.x-S.px,col.y-S.py)<46){
-    col.got=true; S.collected[col.type]++; if(col.type===0)S.coins+=5;
-    const tot=S.collected.reduce((a,b)=>a+b,0);
-    toast('收藏 +1：'+COLLECT_TYPES[col.type].name+'（总 '+tot+'/180）');
-    if(tot===180){S.endings=3;toast('结局三：全收藏星尘庆典！');} save(); } }
-  const lm=nearest(landmarks,90);
-  if (lm && !lm.visited){ lm.visited=true; S.landmarksSeen++;
-    toast('地标打卡：'+lm.name+'（'+S.landmarksSeen+'/48）'); }
-  const zi=zoneAt(S.px,S.py);
-  if (zi!==S.lastZone){ S.lastZone=zi; S.zoneBanner=3; }
-  if (S.zoneBanner>0) S.zoneBanner-=dt;
+  return best;
 }
-
-/* ---------------- RENDER 基础 ---------------- */
-function rr(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y);
-  ctx.lineTo(x+w-r,y); ctx.arc(x+w-r,y+r,r,-1.57,0); ctx.lineTo(x+w,y+h-r);
-  ctx.arc(x+w-r,y+h-r,r,0,1.57); ctx.lineTo(x+r,y+h); ctx.arc(x+r,y+h-r,r,1.57,3.14);
-  ctx.lineTo(x,y+r); ctx.arc(x+r,y+r,r,3.14,4.71); ctx.closePath(); }
-function circ(x,y,r,fill){ ctx.beginPath(); ctx.arc(x,y,r,0,6.29); if(fill)ctx.fill(); else ctx.stroke(); }
-function ell(x,y,rx,ry,fill){ ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,0,6.29); if(fill)ctx.fill(); else ctx.stroke(); }
-function txt(s,x,y,size,color,align,bold){ ctx.fillStyle=color||'#fff';
-  ctx.font=(bold?'bold ':'')+size+'px "Noto Sans CJK SC","Microsoft YaHei",sans-serif';
-  ctx.textAlign=align||'left'; ctx.fillText(s,x,y); }
-const cam = () => ({x:S.px-W/2+(S.camOff||0), y:S.py-H/2});
-const sx = (x,c)=>x-c.x, sy=(y,c)=>y-c.y;
-
-function drawWorld(c){
-  // 海洋
-  ctx.fillStyle='#5db9dd'; ctx.fillRect(0,0,W,H);
-  ctx.strokeStyle='rgba(255,255,255,0.35)'; ctx.lineWidth=3;
-  for(let i=0;i<26;i++){ const wx=((i*331+frame*0.6)%(W+200))-100, wy=(i*197)%H;
-    ctx.beginPath(); ctx.moveTo(wx,wy); ctx.lineTo(wx+46,wy); ctx.stroke(); }
-  // 地形瓷砖（按区着色 + 沙滩边）
-  const T=128;
-  for(let gy=Math.floor(c.y/T)*T; gy<c.y+H+T; gy+=T)
-    for(let gx=Math.floor(c.x/T)*T; gx<c.x+W+T; gx+=T){
-      const d=islandR(gx+T/2,gy+T/2); if(d>60) continue;
-      ctx.fillStyle = d>-70 ? '#f2dfae' : ZONES[zoneAt(gx+T/2,gy+T/2)].c;
-      ctx.fillRect(gx-c.x-1,gy-c.y-1,T+2,T+2);
+function modeSpeed() {
+  const base = { walk: 215, scooter: 360, boat: 330, glider: 430, train: 520 }[player.mode] || 215;
+  let mul = 1;
+  if (UPGRADES[1].owned) mul += 0.08;
+  if (player.mode === 'scooter' && UPGRADES[2].owned) mul += 0.18;
+  if (player.mode === 'boat' && UPGRADES[3].owned) mul += 0.18;
+  if (player.mode === 'glider' && UPGRADES[4].owned) mul += 0.18;
+  if (keys['shift']) mul *= 1.45;
+  if (game.weather === 'rain' && !UPGRADES[6].owned) mul *= 0.92;
+  if (zoneAt(player.x, player.y) === 4 && !UPGRADES[7].owned) mul *= 0.9;
+  return base * mul;
+}
+/* Ring railway: a circle through the seven zone hearts. */
+function railPoint(a) {
+  return { x: WORLD_W / 2 + Math.cos(a) * 2050, y: WORLD_H / 2 + Math.sin(a) * 1180 };
+}
+function update(dt) {
+  game.t += dt;
+  game.dayT = (game.dayT + dt / 480) % 1;          // 8-minute day
+  game.weatherT -= dt;
+  if (game.weatherT <= 0) {
+    game.weather = WEATHERS[Math.floor(Math.random() * WEATHERS.length)];
+    game.weatherT = 70 + Math.random() * 70;
+    say('Weather turns: ' + game.weather + '.');
+  }
+  if (game.messageT > 0) game.messageT -= dt;
+  let mx = 0, my = 0;
+  if (keys['a'] || keys['arrowleft']) mx -= 1;
+  if (keys['d'] || keys['arrowright']) mx += 1;
+  if (keys['w'] || keys['arrowup']) my -= 1;
+  if (keys['s'] || keys['arrowdown']) my += 1;
+  if (touchVec) { mx = touchVec.x; my = touchVec.y; }
+  const mag = Math.sqrt(mx * mx + my * my);
+  if (mag > 0.01) {
+    mx /= mag; my /= mag;
+    player.face = Math.atan2(my, mx);
+    const sp = modeSpeed();
+    let nx = player.x + mx * sp * dt;
+    let ny = player.y + my * sp * dt;
+    nx = clamp(nx, 60, WORLD_W - 60); ny = clamp(ny, 60, WORLD_H - 60);
+    const land = isLand(nx, ny);
+    if (player.mode === 'boat' && land) { /* beach: stop at shore */ }
+    else if (player.mode !== 'boat' && player.mode !== 'glider' && !land) { /* shore */ }
+    else { player.x = nx; player.y = ny; }
+    player.vx = mx * sp; player.vy = my * sp;
+  } else { player.vx = 0; player.vy = 0; }
+  if (player.mode === 'train') {
+    const a = Math.atan2((player.y - WORLD_H / 2) / 1180, (player.x - WORLD_W / 2) / 2050);
+    const na = a + dt * 0.14 * (keys['a'] ? -1 : 1);
+    const p = railPoint(na); player.x = p.x; player.y = p.y; player.face = na + Math.PI / 2;
+  }
+  /* finds */
+  for (let i = 0; i < finds.length; i++) {
+    const f = finds[i];
+    if (!f.taken && dist(player.x, player.y, f.x, f.y) < 42) {
+      f.taken = true; game.findsGot++; player.bells++;
+      say('Found a ' + FIND_KINDS[f.kind].name + '! (' + game.findsGot + '/180)');
+      saveGame();
     }
-  // 邮路：环线 + 放射线 + 火车环线
-  ctx.lineCap='round';
-  ctx.strokeStyle='#8a6d4b'; ctx.lineWidth=10; ctx.setLineDash([26,18]);
-  ctx.beginPath(); ctx.arc(2048-c.x,2100-c.y,1250,0,6.29); ctx.stroke(); ctx.setLineDash([]);
-  ctx.strokeStyle='#f7ead0'; ctx.lineWidth=34;
-  ctx.beginPath(); ZONES.forEach((z,i)=>{ const X=z.x-c.x,Y=z.y-c.y;
-    if(i===0)ctx.moveTo(X,Y); else ctx.lineTo(X,Y); }); ctx.closePath(); ctx.stroke();
-  ctx.strokeStyle='#e8d5ae'; ctx.lineWidth=22;
-  ctx.beginPath(); ZONES.forEach(z=>{ctx.moveTo(2048-c.x,2150-c.y);ctx.lineTo(z.x-c.x,z.y-c.y);}); ctx.stroke();
-  // 树木/装饰
-  for(const t of trees){ const X=t.x-c.x,Y=t.y-c.y; if(X<-60||Y<-60||X>W+60||Y>H+60)continue;
-    if(t.z===4){ ctx.fillStyle='#fff'; circ(X,Y,13*t.s,true); ctx.fillStyle='#9fc7e8'; circ(X,Y-10*t.s,9*t.s,true); }
-    else if(t.z===1){ ctx.fillStyle='#f7b731'; circ(X,Y,11*t.s,true); ctx.fillStyle='#7a4a21'; circ(X,Y,5*t.s,true); }
-    else if(t.z===3){ ctx.fillStyle='#c96f4a'; ctx.beginPath();
-      ctx.moveTo(X-16*t.s,Y+12*t.s);ctx.lineTo(X,Y-22*t.s);ctx.lineTo(X+16*t.s,Y+12*t.s);ctx.closePath();ctx.fill(); }
-    else { ctx.fillStyle='#5d4037'; ctx.fillRect(X-3,Y,6,14*t.s);
-      ctx.fillStyle=t.z===2?'#2f7d4f':'#4da35e'; circ(X,Y-8*t.s,17*t.s,true); circ(X-11*t.s,Y,12*t.s,true); circ(X+11*t.s,Y,12*t.s,true); }
   }
-  // 收藏
-  for(const col of collectibles){ if(col.got)continue; const X=col.x-c.x,Y=col.y-c.y;
-    if(X<-40||Y<-40||X>W+40||Y>H+40)continue;
-    const bob=Math.sin(frame*0.08+col.x)*4;
-    ctx.fillStyle=COLLECT_TYPES[col.type].c; circ(X,Y+bob,10,true);
-    ctx.strokeStyle='#fff'; ctx.lineWidth=2.5; circ(X,Y+bob,10,false);
-    ctx.fillStyle='#7a4a21'; circ(X,Y+bob,3.5,true); }
-  // 任务路线猫爪虚线
-  const task=tasks[S.taskIdx];
-  if(task && !task.done){ const lm=landmarks[task.target];
-    ctx.strokeStyle='#ff5d8f'; ctx.lineWidth=5; ctx.setLineDash([4,20]);
-    ctx.beginPath(); ctx.moveTo(S.px-c.x,S.py-c.y); ctx.lineTo(lm.x-c.x,lm.y-c.y); ctx.stroke();
-    ctx.setLineDash([]);
-    const pulse=16+Math.sin(frame*0.12)*5;
-    ctx.strokeStyle='#ff5d8f'; ctx.lineWidth=4; circ(lm.x-c.x,lm.y-c.y-70,pulse,false);
-    txt('!',lm.x-c.x,lm.y-c.y-58,34,'#ff5d8f','center',true); }
+  /* landmarks */
+  const near = nearestLandmark(player.x, player.y, 110);
+  if (near && !near.visited) {
+    near.visited = true; game.landmarksSeen++;
+    player.coins += 5;
+    say('Landmark: ' + near.name + ' (' + game.landmarksSeen + '/48) +5 coins');
+    saveGame();
+  }
+  /* quest timers */
+  const q = activeQuest();
+  if (q && q.type === 'race' && q.timeLeft > 0) {
+    q.timeLeft -= dt;
+    if (q.timeLeft <= 0) { q.state = 'open'; player.carrying = -1; say('Too slow! The parcel went back. Try again.'); }
+  }
+  updateCrow(dt);
+  for (let i = 0; i < clouds.length; i++) {
+    clouds[i].x += clouds[i].v * dt;
+    if (clouds[i].x > WORLD_W + 300) clouds[i].x = -300;
+  }
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    n.x = n.homeX + Math.cos(game.t * 0.25 + n.phase) * 46;
+    n.y = n.homeY + Math.sin(game.t * 0.31 + n.phase) * 30;
+  }
+  checkEnding();
 }
-function drawLandmark(lm,c){
-  const X=lm.x-c.x,Y=lm.y-c.y; if(X<-160||Y<-180||X>W+160||Y>H+120)return;
-  const roof=ZONES[lm.zone].roof, n=lm.name;
-  ctx.fillStyle='rgba(0,0,0,0.18)'; ell(X,Y+34,58,13,true);
-  if(n.includes('灯塔')){ ctx.fillStyle='#fff'; ctx.fillRect(X-17,Y-118,34,150);
-    ctx.fillStyle='#e4572e'; ctx.fillRect(X-17,Y-96,34,22); ctx.fillRect(X-17,Y-52,34,22);
-    ctx.fillStyle='#ffd94d'; circ(X,Y-128,15,true);
-    ctx.fillStyle='rgba(255,217,77,0.30)'; ctx.beginPath();
-    ctx.moveTo(X,Y-128); ctx.lineTo(X+230,Y-178); ctx.lineTo(X+230,Y-78); ctx.closePath(); ctx.fill(); }
-  else if(n.includes('风车')){ ctx.fillStyle='#f7ead0'; ctx.fillRect(X-24,Y-70,48,102);
-    ctx.strokeStyle='#7a4a21'; ctx.lineWidth=7;
-    for(let i=0;i<4;i++){ const a=frame*0.012+i*1.57;
-      ctx.beginPath();ctx.moveTo(X,Y-84);ctx.lineTo(X+Math.cos(a)*62,Y-84+Math.sin(a)*62);ctx.stroke(); }
-    ctx.fillStyle=roof; circ(X,Y-84,11,true); }
-  else if(n.includes('塔')||n.includes('台')||n.includes('洞')||n.includes('祭坛')){
-    ctx.fillStyle='#d9c7a7'; ctx.fillRect(X-26,Y-96,52,128);
-    ctx.fillStyle=roof; ctx.beginPath();ctx.moveTo(X-38,Y-96);ctx.lineTo(X,Y-140);ctx.lineTo(X+38,Y-96);ctx.closePath();ctx.fill();
-    ctx.fillStyle='#ffd94d'; circ(X,Y-108,8,true); }
-  else { ctx.fillStyle='#fff6e5'; ctx.fillRect(X-46,Y-38,92,70);
-    ctx.fillStyle=roof; ctx.beginPath();ctx.moveTo(X-58,Y-38);ctx.lineTo(X,Y-84);ctx.lineTo(X+58,Y-38);ctx.closePath();ctx.fill();
-    ctx.fillStyle='#7a4a21'; ctx.fillRect(X-11,Y-6,22,38);
-    ctx.fillStyle='#bfe8ff'; ctx.fillRect(X-36,Y-24,20,20); ctx.fillRect(X+17,Y-24,20,20);
-    ctx.fillStyle='#1d4e89'; ctx.fillRect(X-30,Y-58,60,17);
-    txt('邮',X,Y-44,13,'#fff','center',true); }
-  // 招牌
-  ctx.fillStyle='rgba(16,35,63,0.88)'; const wdt=n.length*19+22;
-  rr(X-wdt/2,Y+40,wdt,27,8); ctx.fill();
-  txt(n,X,Y+60,17,'#fff','center',true);
-  if(lm.visited){ ctx.fillStyle='#7ee081'; circ(X+wdt/2-2,Y+40,9,true);
-    txt('✓',X+wdt/2-2,Y+46,13,'#10331a','center',true); }
+function updateCrow(dt) {
+  const c = game.crow;
+  c.t += dt;
+  const q = activeQuest();
+  if (c.state === 'circle') {
+    const a = game.t * 0.5;
+    c.x = player.x + Math.cos(a) * 340; c.y = player.y + Math.sin(a) * 220 - 60;
+    if (q && c.t > 26 && !UPGRADES[9].owned) { c.state = 'dive'; c.t = 0; say('The crow dives for your parcel! Move!'); }
+  } else if (c.state === 'dive') {
+    const d = dist(c.x, c.y, player.x, player.y) || 1;
+    c.x += (player.x - c.x) / d * 330 * dt;
+    c.y += (player.y - c.y) / d * 330 * dt;
+    if (d < 46) {
+      if (q) { q.state = 'open'; player.carrying = -1; c.stolen++; say('The crow stole the parcel! Pick it up again at ' + landmarks[q.from].name + '.'); }
+      c.state = 'flee'; c.t = 0;
+    } else if (c.t > 7) { c.state = 'flee'; c.t = 0; say('You shook the crow off. Nice paws!'); player.coins += 8; }
+  } else {
+    c.x += 260 * dt; c.y -= 150 * dt;
+    if (c.t > 6) { c.state = 'circle'; c.t = 0; }
+  }
 }
-function drawCat(x,y,scale,face,ph,mode){
-  ctx.save(); ctx.translate(x,y); ctx.scale(face*scale,scale);
-  const bob=Math.sin(ph)*3, wag=Math.sin(ph*0.9)*0.35;
-  ctx.fillStyle='rgba(0,0,0,0.20)'; ell(0,44,40,10,true);
-  if(mode==='scooter'){ ctx.fillStyle='#2ec4b6'; rr(-52,18,104,26,13); ctx.fill();
-    ctx.fillStyle='#1d4e89'; circ(-38,46,15,true); circ(40,46,15,true);
-    ctx.fillStyle='#fff'; circ(-38,46,6,true); circ(40,46,6,true);
-    ctx.strokeStyle='#1d4e89'; ctx.lineWidth=6;
-    ctx.beginPath();ctx.moveTo(34,20);ctx.lineTo(48,-16);ctx.stroke();
-    ctx.fillStyle='#ffd94d'; circ(52,-18,8,true); }
-  if(mode==='boat'){ ctx.fillStyle='#b3402a'; ctx.beginPath();
-    ctx.moveTo(-78,26);ctx.lineTo(82,26);ctx.lineTo(56,58);ctx.lineTo(-52,58);ctx.closePath();ctx.fill();
-    ctx.strokeStyle='#7a4a21';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(0,24);ctx.lineTo(0,-96);ctx.stroke();
-    ctx.fillStyle='#fff6e5';ctx.beginPath();ctx.moveTo(3,-94);ctx.lineTo(3,16);ctx.lineTo(64,16);ctx.closePath();ctx.fill();
-    ctx.fillStyle='#ffd94d';ctx.beginPath();ctx.moveTo(-3,-80);ctx.lineTo(-3,16);ctx.lineTo(-48,16);ctx.closePath();ctx.fill(); }
-  if(mode==='glider'){ ctx.fillStyle='#ff8fab'; ctx.beginPath();
-    ctx.moveTo(-118,-72);ctx.quadraticCurveTo(0,-116,118,-72);ctx.quadraticCurveTo(0,-88,-118,-72);ctx.fill();
-    ctx.strokeStyle='#7a4a21';ctx.lineWidth=4;
-    ctx.beginPath();ctx.moveTo(-70,-82);ctx.lineTo(-14,-30);ctx.moveTo(70,-82);ctx.lineTo(14,-30);ctx.stroke(); }
-  if(mode==='train'){ ctx.fillStyle='#e4572e'; rr(-86,-6,172,56,12); ctx.fill();
-    ctx.fillStyle='#ffd94d'; for(let i=0;i<4;i++)ctx.fillRect(-70+i*40,4,28,24);
-    ctx.fillStyle='#333'; circ(-56,56,14,true); circ(56,56,14,true); }
-  // 尾巴
-  ctx.strokeStyle='#e8912d'; ctx.lineWidth=13; ctx.lineCap='round';
-  ctx.beginPath(); ctx.moveTo(-30,26+bob); ctx.quadraticCurveTo(-66,18+wag*22,-58,-16+wag*26); ctx.stroke();
-  ctx.strokeStyle='#c96f1e'; ctx.lineWidth=5;
-  ctx.beginPath(); ctx.moveTo(-60,-4+wag*24); ctx.lineTo(-56,-18+wag*26); ctx.stroke();
-  // 身体：橘金蓬松 + 白胸口
-  ctx.fillStyle='#f2a541'; ell(0,16+bob,36,32,true);
-  ctx.fillStyle='#fff6e5'; ell(10,24+bob,19,23,true);
-  ctx.strokeStyle='#d97e1e'; ctx.lineWidth=4;
-  for(let i=0;i<3;i++){ctx.beginPath();ctx.moveTo(-30,2+i*13+bob);ctx.lineTo(-16,6+i*13+bob);ctx.stroke();}
-  // 腿
-  ctx.fillStyle='#e8912d';
-  ell(-16+Math.sin(ph)*9,44,11,8,true); ell(18-Math.sin(ph)*9,44,11,8,true);
-  // 深蓝小鹿围兜
-  ctx.fillStyle='#1d4e89'; ctx.beginPath();
-  ctx.moveTo(-20,-16+bob); ctx.lineTo(28,-16+bob); ctx.lineTo(4,26+bob); ctx.closePath(); ctx.fill();
-  ctx.fillStyle='#ffd94d'; circ(4,2+bob,5,true);
-  ctx.strokeStyle='#ffd94d'; ctx.lineWidth=2.5;
-  ctx.beginPath();ctx.moveTo(0,-4+bob);ctx.lineTo(-5,-12+bob);ctx.moveTo(8,-4+bob);ctx.lineTo(13,-12+bob);ctx.stroke();
-  // 头：圆脸、大绿眼
-  ctx.fillStyle='#f6b352'; circ(6,-38+bob,34,true);
-  ctx.beginPath();ctx.moveTo(-22,-60+bob);ctx.lineTo(-16,-88+bob);ctx.lineTo(2,-66+bob);ctx.closePath();ctx.fill();
-  ctx.beginPath();ctx.moveTo(16,-66+bob);ctx.lineTo(34,-86+bob);ctx.lineTo(36,-56+bob);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#ffb3c1';
-  ctx.beginPath();ctx.moveTo(-17,-63+bob);ctx.lineTo(-14,-79+bob);ctx.lineTo(-3,-65+bob);ctx.closePath();ctx.fill();
-  ctx.beginPath();ctx.moveTo(21,-64+bob);ctx.lineTo(31,-77+bob);ctx.lineTo(32,-59+bob);ctx.closePath();ctx.fill();
-  ctx.strokeStyle='#d97e1e';ctx.lineWidth=4;
-  for(let i=-1;i<2;i++){ctx.beginPath();ctx.moveTo(6+i*13,-70+bob);ctx.lineTo(6+i*13,-58+bob);ctx.stroke();}
-  ctx.fillStyle='#fff6e5'; ell(10,-22+bob,17,12,true);
-  ctx.fillStyle='#2e9e5b'; ell(-6,-42+bob,8,11,true); ell(24,-42+bob,8,11,true);
-  ctx.fillStyle='#123524'; ell(-5,-42+bob,3.5,7,true); ell(25,-42+bob,3.5,7,true);
-  ctx.fillStyle='#fff'; circ(-8,-47+bob,2.6,true); circ(22,-47+bob,2.6,true);
-  ctx.fillStyle='#ff8fab'; ctx.beginPath();
-  ctx.moveTo(5,-30+bob);ctx.lineTo(15,-30+bob);ctx.lineTo(10,-24+bob);ctx.closePath();ctx.fill();
-  ctx.strokeStyle='#8a5a2b';ctx.lineWidth=2.5;
-  ctx.beginPath();ctx.arc(10,-22+bob,6,0.2,2.9);ctx.stroke();
+function checkEnding() {
+  if (game.ending) return;
+  if (game.questsDone >= 36) game.ending = 'Grand Postcat of Ring Island!';
+  else if (game.findsGot >= 180) game.ending = 'Keeper of 180 Treasures!';
+  else if (game.landmarksSeen >= 48) game.ending = 'Every Landmark, One Cat!';
+  if (game.ending) say('ENDING: ' + game.ending + ' Keep playing freely.');
+}
+function interact() {
+  const near = nearestLandmark(player.x, player.y, 150);
+  if (!near) { say('Nothing to do here. Follow the golden route line.'); return; }
+  const q = activeQuest();
+  if (q && q.to === near.id) {
+    q.state = 'done'; player.carrying = -1; game.questsDone++;
+    player.coins += q.reward;
+    say('Delivered to ' + near.name + '! +' + q.reward + ' coins (' + game.questsDone + '/36)');
+    saveGame(); return;
+  }
+  for (let i = 0; i < quests.length; i++) {
+    const cand = quests[i];
+    if (cand.state === 'open' && cand.from === near.id && !q) {
+      cand.state = 'carrying'; player.carrying = cand.id;
+      if (cand.type === 'race') cand.timeLeft = 75;
+      say('Quest [' + cand.type + ']: ' + cand.line + ' -> ' + landmarks[cand.to].name);
+      return;
+    }
+  }
+  if (near.kind === 'station') {
+    player.mode = player.mode === 'train' ? 'walk' : 'train';
+    say(player.mode === 'train' ? 'All aboard the Ring Railway! A/D to ride, E to hop off.' : 'Hopped off the train.');
+    return;
+  }
+  if (near.kind === 'dock') {
+    player.mode = player.mode === 'boat' ? 'walk' : 'boat';
+    say(player.mode === 'boat' ? 'Sail ho! Steer with WASD, E at a dock to land.' : 'Back on dry paws.');
+    return;
+  }
+  say(near.name + ' - ' + ZONES[near.zone].name + '. ' + (q ? 'Parcel for ' + landmarks[q.to].name + '.' : 'No open parcel here right now.'));
+}
+function toggleGlider() {
+  if (player.mode === 'glider') { player.mode = isWater(player.x, player.y) ? 'boat' : 'walk'; say('Landed.'); }
+  else { player.mode = 'glider'; say('Glider out! G again to land.'); }
+}
+function buyUpgrade() {
+  for (let i = 0; i < UPGRADES.length; i++) {
+    const u = UPGRADES[i];
+    if (!u.owned && player.coins >= u.cost) {
+      u.owned = true; player.coins -= u.cost;
+      say('Upgrade: ' + u.name + ' (-' + u.cost + ' coins)');
+      saveGame(); return;
+    }
+  }
+  say('No affordable upgrade yet. Deliver parcels for coins!');
+}
+/* ---------------- rendering ---------------- */
+function camera() {
+  return {
+    x: clamp(player.x - W / 2, 0, Math.max(0, WORLD_W - W)),
+    y: clamp(player.y - H / 2, 0, Math.max(0, WORLD_H - H))
+  };
+}
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function circle(x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); }
+function ellipse(x, y, rx, ry, color) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill();
+}
+function text(str, x, y, size, color, align, bold) {
+  ctx.fillStyle = color;
+  ctx.font = (bold ? 'bold ' : '') + size + 'px sans-serif';
+  ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(str, x, y);
+}
+function daylight() {
+  /* dayT 0 = dawn, 0.5 = dusk; returns 0 night .. 1 noon */
+  return clamp(Math.sin(game.dayT * TAU) * 1.25 + 0.28, 0.08, 1);
+}
+function drawWater(cam) {
+  const d = daylight();
+  ctx.fillStyle = d > 0.55 ? '#57a8cf' : (d > 0.3 ? '#3f7fa8' : '#274b6e');
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+  for (let i = 0; i < 42; i++) {
+    const wx = ((i * 613 + game.t * 22) % (W + 160)) - 80;
+    const wy = (i * 271) % H;
+    ctx.beginPath(); ctx.arc(wx, wy, 16 + (i % 4) * 5, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  }
+}
+function drawLand(cam) {
+  /* Zone ground blobs, soft-edged with noise speckles. */
+  for (let i = 0; i < ZONES.length; i++) {
+    const z = ZONES[i];
+    const sx = z.cx - cam.x, sy = z.cy - cam.y;
+    if (sx < -z.r - 200 || sx > W + z.r + 200 || sy < -z.r - 200 || sy > H + z.r + 200) continue;
+    ellipse(sx, sy, z.r, z.r * 0.8, z.grass);
+    ellipse(sx, sy, z.r * 0.78, z.r * 0.62, z.ground);
+    for (let k = 0; k < 46; k++) {
+      const a = (k * 2.399 + i) % TAU, r = z.r * (0.35 + ((k * 37) % 60) / 100);
+      const px = sx + Math.cos(a) * r, py = sy + Math.sin(a) * r * 0.8;
+      if (!isLand(px + cam.x, py + cam.y)) continue;
+      ellipse(px, py, 26 + (k % 5) * 9, 13 + (k % 3) * 6, k % 2 ? z.grass : z.ground);
+    }
+  }
+  /* Lagoon heart islet + volcano cone. */
+  ellipse(2800 - cam.x, 1700 - cam.y, 300, 220, '#a9cf7d');
+  ellipse(2800 - cam.x, 1700 - cam.y, 215, 155, '#e8d8a8');
+  const vx = 2800 - cam.x, vy = 2620 - cam.y;
+  ctx.fillStyle = '#8a5a48';
+  ctx.beginPath(); ctx.moveTo(vx - 300, vy + 190); ctx.lineTo(vx, vy - 230); ctx.lineTo(vx + 300, vy + 190); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#6e4536';
+  ctx.beginPath(); ctx.moveTo(vx - 300, vy + 190); ctx.lineTo(vx, vy - 230); ctx.lineTo(vx - 40, vy + 190); ctx.closePath(); ctx.fill();
+  ellipse(vx, vy - 228, 74, 24, '#e2543e');
+  ellipse(vx, vy - 232, 46, 15, '#f59a4e');
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 7;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.arc(vx + Math.sin(game.t * 0.7 + i * 2.1) * 26, vy - 290 - i * 44, 26 + i * 13, 0, TAU);
+    ctx.stroke();
+  }
+  /* Sandy shore sparkle where land meets water on screen edges. */
+  ctx.fillStyle = 'rgba(246,231,190,0.9)';
+  for (let gx = 0; gx < W; gx += 46) {
+    for (let gy = 0; gy < H; gy += 46) {
+      const wx = gx + cam.x, wy = gy + cam.y;
+      if (isLand(wx, wy) && (!isLand(wx + 52, wy) || !isLand(wx - 52, wy) || !isLand(wx, wy + 52) || !isLand(wx, wy - 52))) {
+        ellipse(gx + 20, gy + 20, 30, 17, 'rgba(246,231,190,0.85)');
+      }
+    }
+  }
+}
+function drawRoads(cam) {
+  /* Golden route: quest line first, then the ring road and railway. */
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 15; ctx.setLineDash([]);
+  ctx.beginPath();
+  for (let a = 0; a <= TAU + 0.05; a += 0.05) {
+    const p = railPoint(a);
+    const sx = p.x - cam.x, sy = p.y - cam.y;
+    if (a === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#8a6a4a'; ctx.lineWidth = 4; ctx.setLineDash([16, 14]);
+  ctx.beginPath();
+  for (let a = 0; a <= TAU + 0.05; a += 0.05) {
+    const p = railPoint(a);
+    const sx = p.x - cam.x, sy = p.y - cam.y;
+    if (a === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke(); ctx.setLineDash([]);
+  const q = activeQuest();
+  if (q) {
+    const to = landmarks[q.to];
+    ctx.strokeStyle = '#ffd94e'; ctx.lineWidth = 6; ctx.setLineDash([22, 16]);
+    ctx.lineDashOffset = -game.t * 60;
+    ctx.beginPath();
+    ctx.moveTo(player.x - cam.x, player.y - cam.y);
+    const mx = (player.x + to.x) / 2 - cam.x, my = Math.min(player.y, to.y) - 130 - cam.y;
+    ctx.quadraticCurveTo(mx, my, to.x - cam.x, to.y - cam.y);
+    ctx.stroke(); ctx.setLineDash([]);
+    const pulse = 16 + Math.sin(game.t * 5) * 5;
+    circle(to.x - cam.x, to.y - cam.y - 86, pulse, '#ffd94e');
+    text('!', to.x - cam.x, to.y - cam.y - 86, 26, '#7a4a00', 'center', true);
+  }
+}
+function drawSceneryItem(s, cam) {
+  const x = s.x - cam.x, y = s.y - cam.y;
+  if (x < -90 || x > W + 90 || y < -110 || y > H + 90) return;
+  const z = ZONES[s.zone], k = s.s;
+  if (s.kind === 'tree' || s.kind === 'pine') {
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(x - 4 * k, y - 6 * k, 8 * k, 22 * k);
+    if (s.kind === 'pine') {
+      ctx.fillStyle = '#2f6b4f';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x - (30 - i * 7) * k, y - (8 + i * 20) * k);
+        ctx.lineTo(x, y - (52 + i * 20) * k);
+        ctx.lineTo(x + (30 - i * 7) * k, y - (8 + i * 20) * k);
+        ctx.closePath(); ctx.fill();
+      }
+      if (s.zone === 4) ellipse(x, y - 96 * k, 13 * k, 7 * k, '#ffffff');
+    } else {
+      circle(x, y - 34 * k, 27 * k, '#4e9a51');
+      circle(x - 19 * k, y - 20 * k, 19 * k, '#5fae5a');
+      circle(x + 19 * k, y - 21 * k, 20 * k, '#67b95f');
+      circle(x - 8 * k, y - 40 * k, 4 * k, '#e2543e');
+      circle(x + 11 * k, y - 28 * k, 4 * k, '#e2543e');
+    }
+  } else if (s.kind === 'house') {
+    ctx.fillStyle = 'rgba(0,0,0,0.16)'; ellipse(x, y + 26 * k, 52 * k, 13 * k, 'rgba(0,0,0,0.16)');
+    ctx.fillStyle = z.wall; ctx.fillRect(x - 42 * k, y - 38 * k, 84 * k, 62 * k);
+    ctx.fillStyle = z.roof;
+    ctx.beginPath(); ctx.moveTo(x - 52 * k, y - 38 * k); ctx.lineTo(x, y - 78 * k); ctx.lineTo(x + 52 * k, y - 38 * k); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 2;
+    for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(x + i * 18 * k, y - 40 * k); ctx.lineTo(x + i * 9 * k, y - 72 * k); ctx.stroke(); }
+    ctx.fillStyle = '#8a5a3a'; ctx.fillRect(x + 24 * k, y - 82 * k, 13 * k, 26 * k);
+    ellipse(x + 31 * k, y - 92 * k - (game.t * 9 + s.seed) % 26, 8 * k, 6 * k, 'rgba(255,255,255,0.65)');
+    ctx.fillStyle = z.accent; ctx.fillRect(x - 42 * k, y - 14 * k, 84 * k, 10 * k);
+    ctx.fillStyle = '#6b4a2f'; ctx.fillRect(x - 10 * k, y - 4 * k, 20 * k, 28 * k);
+    ctx.fillStyle = daylight() > 0.4 ? '#bfe3f2' : '#ffd94e';
+    ctx.fillRect(x - 32 * k, y - 30 * k, 16 * k, 16 * k);
+    ctx.fillRect(x + 17 * k, y - 30 * k, 16 * k, 16 * k);
+  } else if (s.kind === 'rock') {
+    ctx.fillStyle = s.zone === 3 ? '#c97a4e' : '#9aa5ad';
+    ctx.beginPath();
+    ctx.moveTo(x - 26 * k, y + 12 * k); ctx.lineTo(x - 12 * k, y - 20 * k);
+    ctx.lineTo(x + 14 * k, y - 26 * k); ctx.lineTo(x + 28 * k, y + 12 * k);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath(); ctx.moveTo(x - 12 * k, y - 20 * k); ctx.lineTo(x + 14 * k, y - 26 * k); ctx.lineTo(x + 6 * k, y - 4 * k); ctx.closePath(); ctx.fill();
+  } else if (s.kind === 'cactus') {
+    ctx.strokeStyle = '#3f8f5f'; ctx.lineWidth = 13 * k; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x, y + 16 * k); ctx.lineTo(x, y - 44 * k); ctx.stroke();
+    ctx.lineWidth = 9 * k;
+    ctx.beginPath(); ctx.moveTo(x, y - 22 * k); ctx.lineTo(x - 20 * k, y - 22 * k); ctx.lineTo(x - 20 * k, y - 38 * k); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, y - 30 * k); ctx.lineTo(x + 20 * k, y - 30 * k); ctx.lineTo(x + 20 * k, y - 48 * k); ctx.stroke();
+    circle(x, y - 50 * k, 6 * k, '#e88ca0');
+  } else if (s.kind === 'sunflower') {
+    ctx.strokeStyle = '#4e9a51'; ctx.lineWidth = 4 * k;
+    ctx.beginPath(); ctx.moveTo(x, y + 14 * k); ctx.lineTo(x, y - 34 * k); ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * TAU;
+      ellipse(x + Math.cos(a) * 15 * k, y - 40 * k + Math.sin(a) * 15 * k, 9 * k, 6 * k, '#f6c93e');
+    }
+    circle(x, y - 40 * k, 11 * k, '#7a5230');
+  } else if (s.kind === 'flower') {
+    const cols = ['#e88ca0', '#f6c93e', '#ffffff', '#b48ce8'];
+    for (let i = 0; i < 5; i++) {
+      const fx = x + ((s.seed + i * 37) % 44) - 22, fy = y + ((s.seed + i * 23) % 26) - 13;
+      circle(fx, fy, 5 * k, cols[i % 4]); circle(fx, fy, 2 * k, '#fff3b0');
+    }
+  } else if (s.kind === 'lamp') {
+    ctx.strokeStyle = '#4a4a55'; ctx.lineWidth = 4 * k;
+    ctx.beginPath(); ctx.moveTo(x, y + 16 * k); ctx.lineTo(x, y - 40 * k); ctx.stroke();
+    circle(x, y - 46 * k, 9 * k, daylight() > 0.45 ? '#e8eef2' : '#ffd94e');
+    if (daylight() <= 0.45) circle(x, y - 46 * k, 22 * k, 'rgba(255,217,78,0.22)');
+  }
+}
+function drawLandmark(lm, cam) {
+  const x = lm.x - cam.x, y = lm.y - cam.y;
+  if (x < -170 || x > W + 170 || y < -220 || y > H + 170) return;
+  const z = ZONES[lm.zone];
+  ellipse(x, y + 34, 74, 18, 'rgba(0,0,0,0.18)');
+  if (lm.kind === 'lighthouse') {
+    for (let i = 0; i < 5; i++) { ctx.fillStyle = i % 2 ? '#e2543e' : '#fdf6ec'; ctx.fillRect(x - 24 + i * 2, y - 130 + i * 32, 48 - i * 4, 32); }
+    circle(x, y - 146, 17, '#ffd94e'); ctx.fillStyle = '#4a4a55'; ctx.fillRect(x - 22, y - 168, 44, 12);
+    if (daylight() < 0.5) {
+      ctx.fillStyle = 'rgba(255,233,140,0.30)';
+      ctx.beginPath(); ctx.moveTo(x, y - 146);
+      ctx.lineTo(x + Math.cos(game.t * 0.6) * 340, y - 146 + Math.sin(game.t * 0.6) * 120 - 46);
+      ctx.lineTo(x + Math.cos(game.t * 0.6) * 340, y - 146 + Math.sin(game.t * 0.6) * 120 + 46);
+      ctx.closePath(); ctx.fill();
+    }
+  } else if (lm.kind === 'clocktower') {
+    ctx.fillStyle = z.wall; ctx.fillRect(x - 30, y - 150, 60, 182);
+    ctx.fillStyle = z.roof;
+    ctx.beginPath(); ctx.moveTo(x - 42, y - 150); ctx.lineTo(x, y - 205); ctx.lineTo(x + 42, y - 150); ctx.closePath(); ctx.fill();
+    circle(x, y - 118, 25, '#fdf6ec');
+    ctx.strokeStyle = '#4a4a55'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(x, y - 118); ctx.lineTo(x + Math.cos(game.dayT * TAU - Math.PI / 2) * 17, y - 118 + Math.sin(game.dayT * TAU - Math.PI / 2) * 17); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, y - 118); ctx.lineTo(x, y - 136); ctx.stroke();
+  } else if (lm.kind === 'windmill') {
+    ctx.fillStyle = z.wall;
+    ctx.beginPath(); ctx.moveTo(x - 38, y + 32); ctx.lineTo(x - 20, y - 110); ctx.lineTo(x + 20, y - 110); ctx.lineTo(x + 38, y + 32); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#8a6a4a'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      const a = game.t * 0.55 + i * Math.PI / 2;
+      ctx.beginPath(); ctx.moveTo(x, y - 118); ctx.lineTo(x + Math.cos(a) * 74, y - 118 + Math.sin(a) * 74); ctx.stroke();
+      ellipse(x + Math.cos(a) * 62, y - 118 + Math.sin(a) * 62, 17, 10, '#fdf6ec');
+    }
+    circle(x, y - 118, 10, '#c65b4e');
+  } else if (lm.kind === 'bridge') {
+    ctx.strokeStyle = '#c65b4e'; ctx.lineWidth = 13;
+    ctx.beginPath(); ctx.arc(x, y + 44, 105, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
+    ctx.lineWidth = 5; ctx.strokeStyle = '#8a4a3a';
+    for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(x + i * 30, y - 34 + Math.abs(i) * 9); ctx.lineTo(x + i * 30, y + 30); ctx.stroke(); }
+    const cols = ['#e2543e', '#f59a4e', '#ffd94e', '#5fae5a', '#4a9ac6'];
+    for (let i = 0; i < cols.length; i++) {
+      ctx.strokeStyle = cols[i]; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(x, y - 6, 92 - i * 8, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+    }
+  } else if (lm.kind === 'station') {
+    ctx.fillStyle = z.wall; ctx.fillRect(x - 78, y - 66, 156, 92);
+    ctx.fillStyle = z.roof; ctx.fillRect(x - 90, y - 86, 180, 24);
+    ctx.fillStyle = '#4a4a55'; ctx.fillRect(x - 96, y + 26, 192, 10);
+    circle(x - 52, y - 40, 15, '#ffd94e'); text('E', x - 52, y - 40, 18, '#7a4a00', 'center', true);
+    ctx.fillStyle = '#6b4a2f'; ctx.fillRect(x - 16, y - 34, 34, 60);
+    ctx.fillStyle = '#bfe3f2'; ctx.fillRect(x + 34, y - 48, 32, 30);
+  } else if (lm.kind === 'dock') {
+    ctx.fillStyle = '#9a6a44'; ctx.fillRect(x - 96, y + 6, 192, 20);
+    for (let i = -3; i <= 3; i++) ctx.fillRect(x + i * 28 - 4, y + 22, 8, 30);
+    ctx.fillStyle = '#c65b4e';
+    ctx.beginPath(); ctx.moveTo(x - 52, y + 4); ctx.lineTo(x + 58, y + 4); ctx.lineTo(x + 38, y + 30); ctx.lineTo(x - 34, y + 30); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(x, y + 2); ctx.lineTo(x, y - 86); ctx.stroke();
+    ctx.fillStyle = '#fdf6ec';
+    ctx.beginPath(); ctx.moveTo(x + 4, y - 84); ctx.lineTo(x + 4, y - 14); ctx.lineTo(x + 52, y - 14); ctx.closePath(); ctx.fill();
+  } else if (lm.kind === 'observatory') {
+    ctx.fillStyle = z.wall; ctx.fillRect(x - 44, y - 70, 88, 102);
+    ctx.fillStyle = '#7a8aa0'; ctx.beginPath(); ctx.arc(x, y - 70, 50, Math.PI, 0); ctx.fill();
+    ctx.strokeStyle = '#4a4a55'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + 8, y - 96); ctx.lineTo(x + 66, y - 142); ctx.stroke();
+    circle(x - 20, y - 34, 11, daylight() > 0.4 ? '#bfe3f2' : '#ffd94e');
+  } else if (lm.kind === 'shrine') {
+    ctx.fillStyle = '#c65b4e';
+    ctx.fillRect(x - 58, y - 108, 13, 140); ctx.fillRect(x + 45, y - 108, 13, 140);
+    ctx.fillRect(x - 78, y - 128, 156, 16); ctx.fillRect(x - 64, y - 88, 128, 11);
+    circle(x, y - 46, 17, '#ffd94e'); text('bell', x, y - 12, 15, '#7a4a00', 'center', true);
+  } else if (lm.kind === 'garden') {
+    ellipse(x, y + 8, 96, 44, '#7fb069');
+    const cols = ['#e88ca0', '#f6c93e', '#b48ce8', '#ffffff', '#e2543e'];
+    for (let i = 0; i < 26; i++) {
+      const fx = x + Math.cos(i * 2.4) * (18 + (i * 29) % 72);
+      const fy = y + 8 + Math.sin(i * 2.4) * (8 + (i * 17) % 30);
+      circle(fx, fy, 7, cols[i % cols.length]); circle(fx, fy, 3, '#fff3b0');
+    }
+    ctx.strokeStyle = '#8a6a4a'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(x, y + 16, 58, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+  } else {
+    /* market / bakery / library: a proud zone-colored hall */
+    ctx.fillStyle = z.wall; ctx.fillRect(x - 70, y - 78, 140, 108);
+    ctx.fillStyle = z.roof;
+    ctx.beginPath(); ctx.moveTo(x - 84, y - 78); ctx.lineTo(x, y - 132); ctx.lineTo(x + 84, y - 78); ctx.closePath(); ctx.fill();
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 ? '#fdf6ec' : z.accent;
+      ctx.beginPath();
+      ctx.moveTo(x - 72 + i * 24, y - 52); ctx.lineTo(x - 48 + i * 24, y - 52);
+      ctx.lineTo(x - 54 + i * 24, y - 28); ctx.lineTo(x - 66 + i * 24, y - 28);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = '#6b4a2f'; ctx.fillRect(x - 17, y - 22, 34, 52);
+    ctx.fillStyle = daylight() > 0.4 ? '#bfe3f2' : '#ffd94e';
+    ctx.fillRect(x - 56, y - 18, 26, 26); ctx.fillRect(x + 30, y - 18, 26, 26);
+    circle(x, y - 104, 15, '#ffd94e');
+    text(lm.kind === 'bakery' ? 'bun' : (lm.kind === 'library' ? 'book' : 'post'), x, y - 104, 13, '#7a4a00', 'center', true);
+  }
+  /* name plate, clamped on screen */
+  const label = (lm.visited ? 'v ' : '') + lm.name;
+  ctx.font = 'bold 16px sans-serif';
+  const tw = ctx.measureText(label).width + 22;
+  const lx = clamp(x - tw / 2, 6, W - tw - 6);
+  ctx.fillStyle = 'rgba(23,50,74,0.82)'; rr(lx, y - 196, tw, 27, 13); ctx.fill();
+  text(label, lx + tw / 2, y - 182, 16, lm.visited ? '#bfe8b0' : '#ffffff', 'center', true);
+}
+function drawCat(x, y, face, scale, bobPhase) {
+  const moving = Math.abs(player.vx) + Math.abs(player.vy) > 4;
+  const bob = moving ? Math.abs(Math.sin(game.t * 11 + bobPhase)) * 5 : Math.sin(game.t * 2.2) * 1.6;
+  const flip = Math.cos(face) < -0.25 ? -1 : 1;
+  ctx.save(); ctx.translate(x, y - bob); ctx.scale(flip * scale, scale);
+  ellipse(0, 30 + bob, 30, 9, 'rgba(0,0,0,0.22)');
+  /* tail */
+  ctx.strokeStyle = '#e8a54b'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-24, 14);
+  ctx.quadraticCurveTo(-46, 2 + Math.sin(game.t * 4) * 6, -40, -20); ctx.stroke();
+  ctx.strokeStyle = '#c47f2e'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(-43, -6); ctx.lineTo(-36, -4); ctx.stroke();
+  /* body: plump golden shorthair */
+  ellipse(0, 8, 30, 24, '#f0b35e');
+  ellipse(4, 16, 19, 14, '#fdf3e0');
+  ctx.strokeStyle = 'rgba(196,127,46,0.65)'; ctx.lineWidth = 4;
+  for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.arc(i * 13, 2, 9, 0.4, 2.4); ctx.stroke(); }
+  /* legs */
+  const step = moving ? Math.sin(game.t * 13) * 9 : 0;
+  ctx.strokeStyle = '#e8a54b'; ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.moveTo(-13, 24); ctx.lineTo(-13 + step, 36); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(15, 24); ctx.lineTo(15 - step, 36); ctx.stroke();
+  /* head */
+  circle(14, -22, 25, '#f4bc68');
+  ctx.fillStyle = '#f4bc68';
+  ctx.beginPath(); ctx.moveTo(-4, -40); ctx.lineTo(0, -60); ctx.lineTo(14, -44); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(20, -44); ctx.lineTo(32, -58); ctx.lineTo(36, -38); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f6c9d4';
+  ctx.beginPath(); ctx.moveTo(1, -44); ctx.lineTo(3, -54); ctx.lineTo(10, -45); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(25, -44); ctx.lineTo(31, -52); ctx.lineTo(33, -41); ctx.closePath(); ctx.fill();
+  /* green round eyes, pink nose, whiskers */
+  circle(8, -24, 6.5, '#ffffff'); circle(25, -24, 6.5, '#ffffff');
+  circle(9, -24, 4.2, '#3f9a5f'); circle(26, -24, 4.2, '#3f9a5f');
+  circle(9, -24, 2, '#20301f'); circle(26, -24, 2, '#20301f');
+  circle(10.5, -26, 1.4, '#ffffff'); circle(27.5, -26, 1.4, '#ffffff');
+  ctx.fillStyle = '#e88ca0';
+  ctx.beginPath(); ctx.moveTo(13, -14); ctx.lineTo(20, -14); ctx.lineTo(16.5, -9); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(90,60,40,0.8)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(13, -8, 5, 0.2, 1.5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(20, -8, 5, 1.6, 2.9); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.6;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath(); ctx.moveTo(30, -14 + i * 4); ctx.lineTo(48, -18 + i * 6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(3, -14 + i * 4); ctx.lineTo(-13, -18 + i * 6); ctx.stroke();
+  }
+  /* deep-blue deer bib, the family trademark */
+  ctx.fillStyle = '#274b8f';
+  ctx.beginPath(); ctx.moveTo(-2, -2); ctx.lineTo(30, -2); ctx.lineTo(14, 24); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fdf3e0';
+  circle(14, 6, 5, '#fdf3e0');
+  ctx.strokeStyle = '#fdf3e0'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(11, 2); ctx.lineTo(8, -4); ctx.moveTo(17, 2); ctx.lineTo(20, -4); ctx.stroke();
+  /* mailbag + parcel */
+  ctx.fillStyle = '#8a5a3a'; rr(-34, -8, 26, 30, 6); ctx.fill();
+  ctx.fillStyle = '#a9713f'; rr(-34, -8, 26, 11, 6); ctx.fill();
+  circle(-21, 8, 5, '#ffd94e');
+  if (player.carrying >= 0) {
+    ctx.fillStyle = '#e8c98f'; rr(16, -2, 26, 20, 3); ctx.fill();
+    ctx.strokeStyle = '#b5502f'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(29, -2); ctx.lineTo(29, 18); ctx.moveTo(16, 8); ctx.lineTo(42, 8); ctx.stroke();
+  }
   ctx.restore();
 }
-function drawEntities(c){
-  const sorted=[...landmarks.map(l=>({y:l.y,f:()=>drawLandmark(l,c)})),
-    ...npcs.map(n=>({y:n.y,f:()=>{ const X=n.x-c.x,Y=n.y-c.y;
-      if(X<-80||Y<-120||X>W+80||Y>H+80)return;
-      ctx.fillStyle=n.c; ell(X,Y,17,21,true); circ(X,Y-26,15,true);
-      ctx.beginPath();ctx.moveTo(X-12,Y-36);ctx.lineTo(X-8,Y-52);ctx.lineTo(X-1,Y-39);ctx.closePath();ctx.fill();
-      ctx.beginPath();ctx.moveTo(X+2,Y-39);ctx.lineTo(X+10,Y-52);ctx.lineTo(X+13,Y-35);ctx.closePath();ctx.fill();
-      ctx.fillStyle='#333'; circ(X-5,Y-27,2.4,true); circ(X+6,Y-27,2.4,true);
-      if(Math.hypot(n.x-S.px,n.y-S.py)<260){ const line=NPC_LINES[Math.floor(n.ph)%8];
-        ctx.fillStyle='rgba(255,255,255,0.94)'; rr(X-74,Y-96,148,30,9); ctx.fill();
-        txt(line,X,Y-75,15,'#234','center'); } }})),
-    ...boars.map(b=>({y:b.y,f:()=>{ const X=b.x-c.x,Y=b.y-c.y;
-      if(X<-80||Y<-80||X>W+80||Y>H+80)return;
-      ctx.fillStyle='#8a6d5a'; ell(X,Y,26,18,true); circ(X+24,Y-4,13,true);
-      ctx.fillStyle='#e8b4b8'; ell(X+34,Y-2,7,6,true);
-      ctx.fillStyle='#333'; circ(X+26,Y-9,2.6,true); }})),
-    {y:S.py+1,f:()=>drawCat(S.px-c.x,S.py-c.y,S.mode==='glider'?1.05:1,S.face,S.walkPh,S.mode)},
-  ].sort((a,b)=>a.y-b.y);
-  sorted.forEach(o=>o.f());
-  // 乌鸦
-  for(const cr of crows){ const X=cr.x-c.x,Y=cr.y-c.y-90+Math.sin(cr.ph*3)*10;
-    if(X<-60||Y<-60||X>W+60||Y>H+60)continue;
-    const flap=Math.sin(frame*0.35+cr.ph)*14;
-    ctx.fillStyle='#2b2d42'; ell(X,Y,17,10,true); circ(X+16,Y-4,8,true);
-    ctx.beginPath();ctx.moveTo(X-4,Y-4);ctx.lineTo(X-30,Y-18-flap);ctx.lineTo(X+8,Y-10);ctx.closePath();ctx.fill();
-    ctx.fillStyle='#ffd94d'; ctx.beginPath();ctx.moveTo(X+23,Y-4);ctx.lineTo(X+34,Y-1);ctx.lineTo(X+23,Y+2);ctx.closePath();ctx.fill(); }
-  // 火车
-  if(S.mode!=='train'){ const t=trainPos(),X=t.x-c.x,Y=t.y-c.y;
-    if(X>-160&&Y>-120&&X<W+160&&Y<H+120) drawCat(X,Y-8,0.8,1,0,'train'); }
-  // 停放的电驴/帆船
-  if(S.mode!=='scooter'){ const X=S.scooter.x-c.x,Y=S.scooter.y-c.y;
-    if(X>-100&&Y>-100&&X<W+100&&Y<H+100){ ctx.fillStyle='#2ec4b6'; rr(X-42,Y,84,22,11);ctx.fill();
-      ctx.fillStyle='#1d4e89'; circ(X-30,Y+24,13,true); circ(X+32,Y+24,13,true);
-      txt('电驴 E',X,Y-12,15,'#103a5c','center',true); } }
-  if(S.mode!=='boat'){ const X=S.boat.x-c.x,Y=S.boat.y-c.y;
-    if(X>-120&&Y>-140&&X<W+120&&Y<H+120){ ctx.fillStyle='#b3402a';ctx.beginPath();
-      ctx.moveTo(X-70,Y+20);ctx.lineTo(X+74,Y+20);ctx.lineTo(X+50,Y+50);ctx.lineTo(X-46,Y+50);ctx.closePath();ctx.fill();
-      ctx.strokeStyle='#7a4a21';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(X,Y+18);ctx.lineTo(X,Y-84);ctx.stroke();
-      ctx.fillStyle='#fff6e5';ctx.beginPath();ctx.moveTo(X+3,Y-82);ctx.lineTo(X+3,Y+12);ctx.lineTo(X+56,Y+12);ctx.closePath();ctx.fill();
-      txt('帆船 E',X,Y-96,15,'#103a5c','center',true); } }
-}
-
-function drawAtmosphere(){
-  const t=S.time; // 0 夜 0.25 日出 0.5 正午 0.75 日落
-  const night=Math.max(0,Math.cos((t-0.0)*6.283))*0.55;
-  const dusk=Math.max(0,1-Math.abs(t-0.74)*7)*0.28+Math.max(0,1-Math.abs(t-0.26)*7)*0.18;
-  if(dusk>0){ ctx.fillStyle='rgba(255,130,60,'+dusk.toFixed(3)+')'; ctx.fillRect(0,0,W,H); }
-  if(night>0.03){ ctx.fillStyle='rgba(10,18,52,'+night.toFixed(3)+')'; ctx.fillRect(0,0,W,H);
-    ctx.fillStyle='#fff';
-    for(let i=0;i<110;i++){ const x=(i*173)%W,y=(i*97)%(H*0.6);
-      ctx.globalAlpha=night*(0.4+((i*37)%10)/16); circ(x,y,1.8,true); }
-    ctx.globalAlpha=1;
-    // 极光（雪区夜晚）
-    if(zoneAt(S.px,S.py)===4){ for(let i=0;i<3;i++){
-      ctx.fillStyle='rgba(90,255,180,'+(0.10+0.05*i)+')'; ctx.beginPath();
-      ctx.moveTo(0,120+i*46);
-      for(let x=0;x<=W;x+=160) ctx.lineTo(x,120+i*46+Math.sin(x*0.004+frame*0.01+i)*42);
-      ctx.lineTo(W,40+i*46); ctx.lineTo(0,40+i*46); ctx.closePath(); ctx.fill(); } }
-    // 灯光点
-    ctx.fillStyle='rgba(255,217,120,0.85)';
-    for(const lm of landmarks){ const c=cam(),X=lm.x-c.x,Y=lm.y-c.y-30;
-      if(X>-40&&Y>-40&&X<W+40&&Y<H+40) circ(X,Y,5,true); }
-  }
-  if(S.weather===1){ ctx.strokeStyle='rgba(180,220,255,0.75)'; ctx.lineWidth=2.5;
-    for(let i=0;i<150;i++){ const x=(i*211+frame*9)%W, y=(i*149+frame*17)%H;
-      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-7,y+24);ctx.stroke(); } }
-  if(S.weather===3){ ctx.fillStyle='#fff';
-    for(let i=0;i<170;i++){ const x=(i*197+Math.sin(frame*0.02+i)*30+frame*1.2)%W, y=(i*131+frame*2.4)%H;
-      ctx.globalAlpha=0.55+((i*29)%10)/22; circ(x,y,3.2,true); } ctx.globalAlpha=1; }
-  if(S.weather===2){ ctx.fillStyle='rgba(235,242,248,0.42)'; ctx.fillRect(0,0,W,H);
-    ctx.fillStyle='rgba(255,255,255,0.35)';
-    for(let i=0;i<9;i++) ell(((i*331+frame*0.8)%(W+500))-250,120+i*92,330,52,true); }
-  if(S.weather===4){ const cols=['#ff6b6b','#ffa94d','#ffd94d','#7ee081','#6fd3e7','#c9a7ff'];
-    ctx.lineWidth=15; cols.forEach((col,i)=>{ ctx.strokeStyle=col; ctx.globalAlpha=0.55;
-      ctx.beginPath(); ctx.arc(W*0.72,H*0.86,430-i*16,3.35,6.05); ctx.stroke(); });
-    ctx.globalAlpha=1; }
-}
-function panelBox(x,y,w,h){ ctx.fillStyle='rgba(13,32,58,0.90)'; rr(x,y,w,h,16); ctx.fill();
-  ctx.strokeStyle='rgba(255,217,77,0.85)'; ctx.lineWidth=2.5; rr(x,y,w,h,16); ctx.stroke(); }
-function clockText(){ const mins=Math.floor(S.time*1440);
-  return String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0'); }
-const MODE_NAME={walk:'步行',scooter:'猫爪小电驴',boat:'帆船',glider:'滑翔翼',train:'环岛小火车'};
-function drawHUD(){
-  const task=tasks[S.taskIdx], lm=landmarks[task.target];
-  const dist=Math.round(Math.hypot(lm.x-S.px,lm.y-S.py)/10);
-  panelBox(22,20,470,128);
-  txt('《金渐层大环岛》',42,54,25,'#ffd94d','left',true);
-  txt(task.kind+'任务：'+task.name+'（'+task.type+'）',42,88,21,'#fff','left',true);
-  txt('目标 '+lm.name+' · '+ZONES[lm.zone].name+' · '+dist+'m · 奖励 '+task.reward+' 铃铛币',42,118,18,'#cfe6ff');
-  txt('到目标按 E 交付 · 已完成 '+S.tasksDone+'/36',42,142,16,'#9fd0a8');
-  // 小地图
-  const mx=W-128,my=128,mr=104;
-  ctx.fillStyle='rgba(13,32,58,0.90)'; circ(mx,my,mr+8,true);
-  ctx.fillStyle='#5db9dd'; circ(mx,my,mr,true);
-  ctx.save(); ctx.beginPath(); ctx.arc(mx,my,mr,0,6.29); ctx.clip();
-  const ms=mr*2/WORLD;
-  for(const z of ZONES){ ctx.fillStyle=z.c;
-    circ(mx-mr+z.x*ms,my-mr+z.y*ms,34,true); }
-  ctx.strokeStyle='#f7ead0';ctx.lineWidth=3;ctx.beginPath();
-  ZONES.forEach((z,i)=>{const X=mx-mr+z.x*ms,Y=my-mr+z.y*ms; i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);});
-  ctx.closePath();ctx.stroke();
-  for(const l of landmarks){ ctx.fillStyle=l.visited?'#7ee081':'#fff';
-    circ(mx-mr+l.x*ms,my-mr+l.y*ms,2.6,true); }
-  ctx.strokeStyle='#ff5d8f';ctx.lineWidth=2.5;ctx.setLineDash([3,5]);ctx.beginPath();
-  ctx.moveTo(mx-mr+S.px*ms,my-mr+S.py*ms);ctx.lineTo(mx-mr+lm.x*ms,my-mr+lm.y*ms);ctx.stroke();ctx.setLineDash([]);
-  ctx.fillStyle='#ff5d8f'; circ(mx-mr+lm.x*ms,my-mr+lm.y*ms,6,true);
-  ctx.fillStyle='#f2a541'; circ(mx-mr+S.px*ms,my-mr+S.py*ms,7,true);
-  ctx.strokeStyle='#fff';ctx.lineWidth=2;circ(mx-mr+S.px*ms,my-mr+S.py*ms,7,false);
-  ctx.restore();
-  txt(clockText()+' · '+WEATHERS[S.weather],mx,my+mr+34,19,'#fff','center',true);
-  // 左下状态
-  const tot=S.collected.reduce((a,b)=>a+b,0);
-  panelBox(22,H-118,520,96);
-  txt('铃铛币 '+S.coins+'   地标 '+S.landmarksSeen+'/48   收藏 '+tot+'/180',42,H-80,20,'#ffd94d','left',true);
-  txt('体力',42,H-48,16,'#cfe6ff');
-  ctx.fillStyle='#274b73'; rr(92,H-62,220,15,7); ctx.fill();
-  ctx.fillStyle='#7ee081'; rr(92,H-62,220*S.stamina/100,15,7); ctx.fill();
-  txt('升级 '+S.upgrades+'/18 · 结局 '+S.endings+'/3',330,H-48,16,'#cfe6ff');
-  // 右下
-  panelBox(W-452,H-118,430,96);
-  txt('载具：'+MODE_NAME[S.mode]+'   区域：'+ZONES[zoneAt(S.px,S.py)].name,W-432,H-80,20,'#fff','left',true);
-  txt('WASD 移动 Shift 冲刺 E 互动 G 滑翔',W-432,H-50,16,'#cfe6ff');
-  txt('M 地图 J 日志 U 图鉴升级 H 帮助',W-432,H-28,16,'#cfe6ff');
-  if(S.zoneBanner>0 && !S.panel){ ctx.globalAlpha=Math.min(1,S.zoneBanner);
-    txt(ZONES[zoneAt(S.px,S.py)].name,W/2,120,54,'#fff','center',true); ctx.globalAlpha=1; }
-  if(S.toastT>0){ panelBox(W/2-430,168,860,48);
-    txt(S.toast,W/2,199,20,'#fff','center',true); }
-}
-function drawPanels(){
-  if(!S.panel) return;
-  ctx.fillStyle='rgba(8,20,40,0.55)'; ctx.fillRect(0,0,W,H);
-  if(S.panel==='map'){
-    panelBox(520,60,1020,780);
-    txt('猫爪大环岛 · 7区 · 48地标（已打卡 '+S.landmarksSeen+'）',1030,112,32,'#ffd94d','center',true);
-    const ox=580,oy=140,ms=900/WORLD;
-    ctx.fillStyle='#5db9dd'; rr(ox,oy,900,640,14); ctx.fill();
-    for(let gy=0;gy<4096;gy+=128)for(let gx=0;gx<4096;gx+=128){
-      if(islandR(gx+64,gy+64)>40)continue;
-      ctx.fillStyle=ZONES[zoneAt(gx+64,gy+64)].c;
-      ctx.fillRect(ox+gx*ms,oy+gy*ms*0.64,128*ms+1,128*ms*0.64+1); }
-    ctx.strokeStyle='#f7ead0';ctx.lineWidth=4;ctx.beginPath();
-    ZONES.forEach((z,i)=>{const X=ox+z.x*ms,Y=oy+z.y*ms*0.64;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);});
-    ctx.closePath();ctx.stroke();
-    for(const l of landmarks){ ctx.fillStyle=l.visited?'#2e9e5b':'#fff';
-      circ(ox+l.x*ms,oy+l.y*ms*0.64,4,true); }
-    for(const z of ZONES) txt(z.name,ox+z.x*ms,oy+z.y*ms*0.64-16,20,'#123','center',true);
-    const lm=landmarks[tasks[S.taskIdx].target];
-    ctx.strokeStyle='#ff5d8f';ctx.lineWidth=3;ctx.setLineDash([5,7]);ctx.beginPath();
-    ctx.moveTo(ox+S.px*ms,oy+S.py*ms*0.64);ctx.lineTo(ox+lm.x*ms,oy+lm.y*ms*0.64);ctx.stroke();ctx.setLineDash([]);
-    ctx.fillStyle='#f2a541';circ(ox+S.px*ms,oy+S.py*ms*0.64,10,true);
-    ctx.strokeStyle='#fff';ctx.lineWidth=3;circ(ox+S.px*ms,oy+S.py*ms*0.64,10,false);
-    txt('橘点=金渐层邮差 粉点=任务目标 绿点=已打卡地标 · M 关闭',1030,818,19,'#cfe6ff','center');
-  }
-  if(S.panel==='journal'){
-    panelBox(330,70,940,760);
-    txt('任务日志（已完成 '+S.tasksDone+'/36）',W/2,122,32,'#ffd94d','center',true);
-    tasks.forEach((t,i)=>{ const col=i<18?0:1,row=i%18,x=390+col*460,y=168+row*36;
-      txt((t.done?'✓ ':'· ')+t.kind+'《'+t.name+'》'+t.type+' → '+landmarks[t.target].name,
-        x,y,17,t.done?'#7ee081':(i===S.taskIdx?'#ff9fb2':'#e8f2ff')); });
-    txt('J 关闭',W/2,812,18,'#cfe6ff','center');
-  }
-  if(S.panel==='upgrades'){
-    panelBox(560,70,940,760);
-    txt('图鉴与升级',1030,122,32,'#ffd94d','center',true);
-    COLLECT_TYPES.forEach((ct,i)=>{
-      txt(ct.name+'  '+S.collected[i]+'/'+ct.n,620,182+i*44,22,'#fff','left',true);
-      ctx.fillStyle='#274b73'; rr(860,162+i*44,520,20,9); ctx.fill();
-      ctx.fillStyle=ct.c; rr(860,162+i*44,520*S.collected[i]/ct.n,20,9); ctx.fill(); });
-    txt('收藏总计 '+S.collected.reduce((a,b)=>a+b,0)+'/180 · 地标 '+S.landmarksSeen+'/48 · 任务 '+S.tasksDone+'/36 · 结局 '+S.endings+'/3',
-      620,382,20,'#ffd94d','left',true);
-    txt('升级（'+S.upgrades+'/18）按 B 购买下一项，铃铛币 '+S.coins,620,434,21,'#fff','left',true);
-    UPGRADES.forEach((u,i)=>{ const col=i<9?0:1,row=i%9;
-      txt((i<S.upgrades?'✓ ':'· ')+u,640+col*440,478+row*36,18,i<S.upgrades?'#7ee081':'#cfe6ff'); });
-    txt('U 关闭',1030,812,18,'#cfe6ff','center');
-  }
-  if(S.panel==='help'){
-    panelBox(380,130,840,620);
-    txt('怎么玩',W/2,196,34,'#ffd94d','center',true);
-    const lines=['你是戴深蓝小鹿围兜的金渐层猫邮差。','跟着粉色猫爪路线去目标地标，按 E 交付任务赚钱。',
-      '步行、电驴（港湾镇）、帆船（码头）、滑翔翼（G）、','环岛小火车（靠近按 E）五种方式穿越 7 个区域。',
-      '收集 180 件收藏、打卡 48 地标、完成 36 任务，','点亮灯塔，解锁 3 种结局。昼夜 8 分钟一循环，',
-      '雨雾雪彩虹会影响出行与稀有收藏。','M 地图 · J 日志 · U 图鉴升级 · B 买升级 · H 关闭'];
-    lines.forEach((l,i)=>txt(l,W/2,262+i*52,23,'#e8f2ff','center'));
+function drawVehicle(cam) {
+  const x = player.x - cam.x, y = player.y - cam.y;
+  if (player.mode === 'scooter') {
+    ctx.strokeStyle = '#c65b4e'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x - 34, y + 30); ctx.quadraticCurveTo(x, y + 12, x + 34, y + 26); ctx.stroke();
+    circle(x - 36, y + 34, 13, '#33333d'); circle(x + 38, y + 32, 13, '#33333d');
+    circle(x - 36, y + 34, 6, '#cfd8de'); circle(x + 38, y + 32, 6, '#cfd8de');
+    ctx.strokeStyle = '#8a8f98'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(x + 34, y + 26); ctx.lineTo(x + 44, y - 16); ctx.stroke();
+    circle(x + 46, y - 20, 7, '#ffd94e');
+  } else if (player.mode === 'boat') {
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ellipse(x, y + 40, 72, 14, 'rgba(255,255,255,0.45)');
+    ctx.fillStyle = '#b5502f';
+    ctx.beginPath(); ctx.moveTo(x - 66, y + 16); ctx.lineTo(x + 72, y + 16); ctx.lineTo(x + 46, y + 44); ctx.lineTo(x - 42, y + 44); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(x - 6, y + 14); ctx.lineTo(x - 6, y - 104); ctx.stroke();
+    ctx.fillStyle = '#fdf6ec';
+    ctx.beginPath(); ctx.moveTo(x, y - 100); ctx.lineTo(x, y - 6); ctx.lineTo(x + 58, y - 6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f6c93e';
+    ctx.beginPath(); ctx.moveTo(x - 12, y - 88); ctx.lineTo(x - 12, y - 10); ctx.lineTo(x - 48, y - 10); ctx.closePath(); ctx.fill();
+  } else if (player.mode === 'glider') {
+    const tilt = Math.sin(game.t * 2.4) * 0.08;
+    ctx.save(); ctx.translate(x, y - 66); ctx.rotate(tilt);
+    ctx.fillStyle = '#e88ca0';
+    ctx.beginPath(); ctx.moveTo(-118, 8); ctx.quadraticCurveTo(0, -38, 118, 8); ctx.quadraticCurveTo(0, -8, -118, 8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f6c93e';
+    ctx.beginPath(); ctx.moveTo(-60, -6); ctx.quadraticCurveTo(0, -30, 60, -6); ctx.quadraticCurveTo(0, -14, -60, -6); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-70, 2); ctx.lineTo(0, 58); ctx.moveTo(70, 2); ctx.lineTo(0, 58); ctx.stroke();
+    ctx.restore();
+    ellipse(x, y + 42, 44, 10, 'rgba(0,0,0,0.20)');
+  } else if (player.mode === 'train') {
+    ctx.fillStyle = '#3d8b8b'; rr(x - 92, y - 34, 184, 62, 16); ctx.fill();
+    ctx.fillStyle = '#2e6b6b'; rr(x - 92, y - 34, 184, 20, 10); ctx.fill();
+    for (let i = 0; i < 5; i++) { ctx.fillStyle = '#dff2fa'; rr(x - 76 + i * 34, y - 8, 24, 22, 5); ctx.fill(); }
+    circle(x - 58, y + 34, 14, '#33333d'); circle(x + 58, y + 34, 14, '#33333d');
+    ellipse(x + 70, y - 58 - (game.t * 14) % 30, 15, 10, 'rgba(255,255,255,0.8)');
+    text('RING LINE', x, y - 24, 17, '#ffffff', 'center', true);
   }
 }
-function render(){
-  const c=cam();
-  drawWorld(c); drawEntities(c); drawAtmosphere(); drawHUD(); drawPanels();
+function drawNpc(n, cam) {
+  const x = n.x - cam.x, y = n.y - cam.y;
+  if (x < -70 || x > W + 70 || y < -90 || y > H + 70) return;
+  const cols = ['#e8eef2', '#f6c9d4', '#ffffff', '#7fb069', '#5fae5a', '#f6c93e', '#dfe9f2', '#e07a3f'];
+  ellipse(x, y + 22, 24, 8, 'rgba(0,0,0,0.18)');
+  ellipse(x, y, 22, 19, cols[n.hue % cols.length]);
+  circle(x + 8, y - 22, 16, cols[n.hue % cols.length]);
+  circle(x + 3, y - 24, 3.4, '#20301f'); circle(x + 14, y - 24, 3.4, '#20301f');
+  ctx.fillStyle = '#e88ca0';
+  ctx.beginPath(); ctx.moveTo(x + 5, y - 16); ctx.lineTo(x + 12, y - 16); ctx.lineTo(x + 8.5, y - 11); ctx.closePath(); ctx.fill();
+  ctx.font = 'bold 13px sans-serif';
+  const tw = ctx.measureText(n.name).width + 16;
+  ctx.fillStyle = 'rgba(23,50,74,0.72)'; rr(x - tw / 2, y - 62, tw, 22, 11); ctx.fill();
+  text(n.name, x, y - 51, 13, '#ffffff', 'center', true);
 }
-/* ---------------- 主循环 ---------------- */
-let last=0;
-function loop(ts){ const dt=Math.min(0.05,(ts-last)/1000||0.016); last=ts;
-  if(!shot) update(dt); else { frame++; }
+function drawCrow(cam) {
+  const c = game.crow, x = c.x - cam.x, y = c.y - cam.y;
+  const flap = Math.sin(game.t * 14) * 20;
+  ctx.fillStyle = '#2b2b38';
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 44, y - 18 - flap); ctx.lineTo(x - 12, y + 8); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 44, y - 18 - flap); ctx.lineTo(x + 12, y + 8); ctx.closePath(); ctx.fill();
+  ellipse(x, y + 4, 20, 13, '#34344a');
+  circle(x + 17, y - 4, 10, '#2b2b38');
+  ctx.fillStyle = '#f59a4e';
+  ctx.beginPath(); ctx.moveTo(x + 25, y - 6); ctx.lineTo(x + 40, y - 2); ctx.lineTo(x + 25, y + 2); ctx.closePath(); ctx.fill();
+  circle(x + 19, y - 7, 2.6, '#ffd94e');
+  if (c.state === 'dive') text('CROW!', x, y - 44, 19, '#e2543e', 'center', true);
+}
+function drawFinds(cam) {
+  for (let i = 0; i < finds.length; i++) {
+    const f = finds[i];
+    if (f.taken) continue;
+    const x = f.x - cam.x, y = f.y - cam.y + Math.sin(game.t * 3 + f.bob) * 4;
+    if (x < -40 || x > W + 40 || y < -40 || y > H + 40) continue;
+    circle(x, y, 15, 'rgba(255,217,78,0.35)');
+    circle(x, y, 9, FIND_KINDS[f.kind].color);
+    ctx.strokeStyle = 'rgba(122,74,0,0.7)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, TAU); ctx.stroke();
+    text('*', x, y - 1, 15, '#7a4a00', 'center', true);
+  }
+}
+function drawWeatherAndLight() {
+  const d = daylight();
+  if (d < 0.92) {
+    ctx.fillStyle = 'rgba(18,28,64,' + ((0.92 - d) * 0.52).toFixed(3) + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (d < 0.4) {
+    for (let i = 0; i < 70; i++) {
+      const sx = (i * 389) % W, sy = (i * 197) % (H * 0.6);
+      circle(sx, sy, 1.8, 'rgba(255,255,255,0.85)');
+    }
+    circle(W - 120, 92, 34, '#f4ecd8'); circle(W - 104, 82, 30, 'rgba(18,28,64,0.55)');
+  } else {
+    const sunX = 120 + game.dayT * (W - 240), sunY = 150 - Math.sin(game.dayT * TAU) * 80;
+    circle(sunX, clamp(sunY, 56, 190), 34, '#ffd94e');
+    circle(sunX, clamp(sunY, 56, 190), 48, 'rgba(255,217,78,0.28)');
+  }
+  if (game.weather === 'rainbow') {
+    const cols = ['#e2543e', '#f59a4e', '#ffd94e', '#5fae5a', '#4a9ac6', '#8a6ac6'];
+    for (let i = 0; i < cols.length; i++) {
+      ctx.strokeStyle = cols[i]; ctx.lineWidth = 13; ctx.globalAlpha = 0.55;
+      ctx.beginPath(); ctx.arc(W * 0.72, H * 0.96, 470 - i * 14, Math.PI, TAU); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (game.weather === 'rain') {
+    ctx.strokeStyle = 'rgba(190,220,245,0.75)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 110; i++) {
+      const rx = (i * 173 + game.t * 260) % W, ry = (i * 307 + game.t * 620) % H;
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 7, ry + 22); ctx.stroke();
+    }
+  }
+  if (game.weather === 'snow' || zoneAt(player.x, player.y) === 4) {
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    for (let i = 0; i < 90; i++) {
+      const sx = (i * 211 + Math.sin(game.t + i) * 24 + W) % W;
+      const sy = (i * 167 + game.t * 90) % H;
+      ctx.beginPath(); ctx.arc(sx, sy, 2.6, 0, TAU); ctx.fill();
+    }
+  }
+  if (game.weather === 'cloudy' || game.weather === 'rain') {
+    ctx.fillStyle = 'rgba(70,84,104,0.20)'; ctx.fillRect(0, 0, W, H);
+  }
+}
+function drawClouds(cam) {
+  for (let i = 0; i < clouds.length; i++) {
+    const c = clouds[i], x = c.x - cam.x, y = c.y - cam.y;
+    if (x < -260 || x > W + 260 || y < -160 || y > H + 160) continue;
+    ellipse(x, y, 86 * c.s, 30 * c.s, 'rgba(255,255,255,0.78)');
+    ellipse(x - 44 * c.s, y + 8 * c.s, 52 * c.s, 22 * c.s, 'rgba(255,255,255,0.78)');
+    ellipse(x + 48 * c.s, y + 7 * c.s, 56 * c.s, 23 * c.s, 'rgba(255,255,255,0.78)');
+  }
+}
+function clockLabel() {
+  const hours = Math.floor(game.dayT * 24), mins = Math.floor((game.dayT * 24 - hours) * 60);
+  return (hours < 10 ? '0' : '') + hours + ':' + (mins < 10 ? '0' : '') + mins;
+}
+function drawHud() {
+  const zone = ZONES[zoneAt(player.x, player.y)];
+  ctx.fillStyle = 'rgba(23,50,74,0.86)'; rr(16, 14, 560, 86, 16); ctx.fill();
+  text('Golden Cat Ring Island', 36, 40, 25, '#ffd94e', 'left', true);
+  text(zone.name + '  -  ' + player.mode + '  -  ' + clockLabel() + '  -  ' + game.weather, 36, 72, 18, '#ffffff', 'left', false);
+  ctx.fillStyle = 'rgba(23,50,74,0.86)'; rr(W - 452, 14, 436, 86, 16); ctx.fill();
+  text('Quests ' + game.questsDone + '/36   Finds ' + game.findsGot + '/180', W - 428, 40, 21, '#ffffff', 'left', true);
+  text('Landmarks ' + game.landmarksSeen + '/48   Coins ' + player.coins + '   Bells ' + player.bells, W - 428, 72, 19, '#ffe9a8', 'left', false);
+  const q = activeQuest();
+  if (q) {
+    ctx.fillStyle = 'rgba(122,74,0,0.90)'; rr(16, 112, 620, 58, 14); ctx.fill();
+    text('Parcel [' + q.type + '] -> ' + landmarks[q.to].name, 34, 134, 20, '#ffffff', 'left', true);
+    text(q.type === 'race' ? ('Time left: ' + Math.max(0, Math.ceil(q.timeLeft)) + 's') : q.line, 34, 158, 16, '#ffe9a8', 'left', false);
+  }
+  if (game.messageT > 0 && game.message) {
+    ctx.font = 'bold 20px sans-serif';
+    const tw = Math.min(W - 80, ctx.measureText(game.message).width + 44);
+    ctx.fillStyle = 'rgba(23,50,74,0.90)'; rr((W - tw) / 2, H - 78, tw, 46, 23); ctx.fill();
+    text(game.message, W / 2, H - 55, 20, '#ffffff', 'center', true);
+  }
+  ctx.fillStyle = 'rgba(23,50,74,0.72)'; rr(16, H - 44, 690, 32, 16); ctx.fill();
+  text('WASD move  Shift dash  E interact  G glider  M map  J quests  U upgrades  B buy  H help', 32, H - 28, 16, '#dceef8', 'left', false);
+  drawMinimap();
+}
+function drawMinimap() {
+  const mw = 252, mh = 156, mx = W - mw - 16, my = H - mh - 58;
+  ctx.fillStyle = 'rgba(23,50,74,0.88)'; rr(mx, my, mw, mh, 14); ctx.fill();
+  ctx.fillStyle = '#57a8cf'; rr(mx + 8, my + 8, mw - 16, mh - 16, 10); ctx.fill();
+  for (let i = 0; i < ZONES.length; i++) {
+    const z = ZONES[i];
+    ellipse(mx + 8 + z.cx / WORLD_W * (mw - 16), my + 8 + z.cy / WORLD_H * (mh - 16),
+      z.r / WORLD_W * (mw - 16), z.r / WORLD_H * (mh - 16) * 0.8, z.grass);
+  }
+  for (let i = 0; i < landmarks.length; i++) {
+    const lm = landmarks[i];
+    circle(mx + 8 + lm.x / WORLD_W * (mw - 16), my + 8 + lm.y / WORLD_H * (mh - 16),
+      lm.visited ? 3.4 : 2.4, lm.visited ? '#ffd94e' : '#ffffff');
+  }
+  const q = activeQuest();
+  if (q) {
+    const to = landmarks[q.to];
+    circle(mx + 8 + to.x / WORLD_W * (mw - 16), my + 8 + to.y / WORLD_H * (mh - 16),
+      7 + Math.sin(game.t * 5) * 2, '#e2543e');
+  }
+  circle(mx + 8 + player.x / WORLD_W * (mw - 16), my + 8 + player.y / WORLD_H * (mh - 16), 6, '#ffd94e');
+  ctx.strokeStyle = '#7a4a00'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(mx + 8 + player.x / WORLD_W * (mw - 16), my + 8 + player.y / WORLD_H * (mh - 16), 6, 0, TAU); ctx.stroke();
+  text('MAP', mx + 18, my + 22, 14, '#ffffff', 'left', true);
+}
+function panelBox(w, h, title) {
+  const x = (W - w) / 2, y = (H - h) / 2;
+  ctx.fillStyle = 'rgba(15,34,52,0.55)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(253,246,236,0.97)'; rr(x, y, w, h, 20); ctx.fill();
+  ctx.fillStyle = '#274b8f'; rr(x, y, w, 58, 20); ctx.fill();
+  ctx.fillStyle = '#274b8f'; ctx.fillRect(x, y + 34, w, 24);
+  text(title, x + 28, y + 30, 24, '#ffffff', 'left', true);
+  text('key again: close', x + w - 24, y + 30, 14, '#cfe3f2', 'right', false);
+  return { x: x, y: y, w: w, h: h };
+}
+function drawPanels() {
+  if (game.panel === 'map') {
+    const b = panelBox(760, 452, 'Ring Island Map - 7 zones, 48 landmarks');
+    const ix = b.x + 30, iy = b.y + 78, iw = b.w - 60, ih = b.h - 116;
+    ctx.fillStyle = '#57a8cf'; rr(ix, iy, iw, ih, 14); ctx.fill();
+    for (let i = 0; i < ZONES.length; i++) {
+      const z = ZONES[i];
+      const zx = ix + z.cx / WORLD_W * iw, zy = iy + z.cy / WORLD_H * ih;
+      ellipse(zx, zy, z.r / WORLD_W * iw, z.r / WORLD_H * ih * 0.8, z.grass);
+      ellipse(zx, zy, z.r / WORLD_W * iw * 0.72, z.r / WORLD_H * ih * 0.58, z.ground);
+      text(z.name, zx, zy, 17, '#274b3a', 'center', true);
+    }
+    ctx.strokeStyle = 'rgba(138,106,74,0.9)'; ctx.lineWidth = 3; ctx.setLineDash([8, 7]);
+    ctx.beginPath();
+    for (let a = 0; a <= TAU + 0.05; a += 0.08) {
+      const p = railPoint(a);
+      const sx = ix + p.x / WORLD_W * iw, sy = iy + p.y / WORLD_H * ih;
+      if (a === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+    for (let i = 0; i < landmarks.length; i++) {
+      const lm = landmarks[i];
+      circle(ix + lm.x / WORLD_W * iw, iy + lm.y / WORLD_H * ih, lm.visited ? 5 : 3.6,
+        lm.visited ? '#f2c14e' : '#ffffff');
+    }
+    circle(ix + player.x / WORLD_W * iw, iy + player.y / WORLD_H * ih, 9, '#e2543e');
+    text('YOU', ix + player.x / WORLD_W * iw, iy + player.y / WORLD_H * ih - 20, 15, '#e2543e', 'center', true);
+    const q = activeQuest();
+    if (q) {
+      const to = landmarks[q.to];
+      circle(ix + to.x / WORLD_W * iw, iy + to.y / WORLD_H * ih, 10, '#ffd94e');
+      text('DELIVER: ' + to.name, ix + to.x / WORLD_W * iw, iy + to.y / WORLD_H * ih - 24, 16, '#7a4a00', 'center', true);
+    }
+  } else if (game.panel === 'quests') {
+    const b = panelBox(780, 540, 'Quest Journal - ' + game.questsDone + '/36 done');
+    let row = 0;
+    for (let i = 0; i < quests.length && row < 12; i++) {
+      const q = quests[i];
+      if (q.state === 'done' && row > 7) continue;
+      const y = b.y + 96 + row * 36;
+      const mark = q.state === 'done' ? '[done]' : (q.state === 'carrying' ? '[carrying]' : '[open]');
+      const col = q.state === 'done' ? '#7a9a7a' : (q.state === 'carrying' ? '#b5502f' : '#274b3a');
+      text(mark + ' ' + q.tier + ' ' + q.type + ': ' + landmarks[q.from].name + ' -> ' + landmarks[q.to].name + '  (' + q.reward + 'c)',
+        b.x + 34, y, 18, col, 'left', q.state === 'carrying');
+      row++;
+    }
+    text('Pick up parcels with E at the sender landmark. Beware the crow.', b.x + 34, b.y + b.h - 30, 16, '#6b7a86', 'left', false);
+  } else if (game.panel === 'upgrades') {
+    const b = panelBox(760, 500, 'Codex and Upgrades - B buys');
+    for (let i = 0; i < UPGRADES.length; i++) {
+      const u = UPGRADES[i];
+      const col = i % 2, rowI = Math.floor(i / 2);
+      const x = b.x + 34 + col * 392, y = b.y + 92 + rowI * 42;
+      ctx.fillStyle = u.owned ? '#dff0d8' : '#f1e6c8'; rr(x, y - 17, 368, 36, 10); ctx.fill();
+      text((u.owned ? 'v ' : '') + u.name, x + 14, y, 18, '#274b3a', 'left', true);
+      text(u.owned ? 'owned' : u.cost + 'c', x + 354, y, 17, u.owned ? '#5fae5a' : '#b5502f', 'right', true);
+    }
+    text('Finds ' + game.findsGot + '/180   Landmarks ' + game.landmarksSeen + '/48   Crow steals ' + game.crow.stolen,
+      b.x + 34, b.y + b.h - 28, 17, '#274b3a', 'left', true);
+  } else if (game.panel === 'help') {
+    const b = panelBox(780, 520, 'How to play - one cat, whole island');
+    const lines = [
+      'WASD / arrows: move. Shift: dash. E: talk, pick up, deliver, board.',
+      'G: glider anywhere. Docks give boats, stations give the ring train.',
+      'Scooter: press E at any market hall, then ride the ring road fast.',
+      'Follow the golden dashed route to your delivery landmark.',
+      'Collect 180 finds, visit 48 landmarks, finish 36 quests: 3 endings.',
+      'Day turns in 8 minutes. Weather changes; snow slows bare paws.',
+      'The crow circles when you carry a parcel. Keep moving or buy a decoy.',
+      'Progress autosaves in this browser. No network, no account, just cat.'
+    ];
+    for (let i = 0; i < lines.length; i++) text(lines[i], b.x + 36, b.y + 110 + i * 44, 20, '#274b3a', 'left', false);
+  }
+}
+function render() {
+  const cam = camera();
+  drawWater(cam);
+  drawLand(cam);
+  drawRoads(cam);
+  drawFinds(cam);
+  const drawables = [];
+  for (let i = 0; i < scenery.length; i++) drawables.push({ y: scenery[i].y, kind: 'scenery', ref: scenery[i] });
+  for (let i = 0; i < landmarks.length; i++) drawables.push({ y: landmarks[i].y, kind: 'landmark', ref: landmarks[i] });
+  for (let i = 0; i < npcs.length; i++) drawables.push({ y: npcs[i].y, kind: 'npc', ref: npcs[i] });
+  drawables.push({ y: player.y, kind: 'player', ref: null });
+  drawables.sort(function (a, b) { return a.y - b.y; });
+  for (let i = 0; i < drawables.length; i++) {
+    const d = drawables[i];
+    if (d.kind === 'scenery') drawSceneryItem(d.ref, cam);
+    else if (d.kind === 'landmark') drawLandmark(d.ref, cam);
+    else if (d.kind === 'npc') drawNpc(d.ref, cam);
+    else {
+      drawVehicle(cam);
+      const lift = player.mode === 'glider' ? 58 : 0;
+      drawCat(player.x - cam.x, player.y - cam.y - lift, player.face, 1.12, 0);
+      if (player.mode === 'glider') { /* wing drawn in vehicle pass */ }
+    }
+  }
+  drawCrow(cam);
+  drawClouds(cam);
+  drawWeatherAndLight();
+  drawHud();
+  drawPanels();
+}
+/* ---------------- input ---------------- */
+window.addEventListener('keydown', function (ev) {
+  const k = ev.key.toLowerCase();
+  keys[k] = true;
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].indexOf(k) >= 0) ev.preventDefault();
+  if (k === 'e') {
+    const near = nearestLandmark(player.x, player.y, 150);
+    if (near && near.kind === 'market' && player.mode === 'walk' && !activeQuest()) {
+      player.mode = 'scooter'; say('Scooter time! E at a market to park it.'); return;
+    }
+    if (near && near.kind === 'market' && player.mode === 'scooter') {
+      player.mode = 'walk'; say('Parked the scooter.'); return;
+    }
+    interact();
+  }
+  if (k === 'g') toggleGlider();
+  if (k === 'b') buyUpgrade();
+  if (k === 'm') game.panel = game.panel === 'map' ? 'none' : 'map';
+  if (k === 'j') game.panel = game.panel === 'quests' ? 'none' : 'quests';
+  if (k === 'u') game.panel = game.panel === 'upgrades' ? 'none' : 'upgrades';
+  if (k === 'h') game.panel = game.panel === 'help' ? 'none' : 'help';
+});
+window.addEventListener('keyup', function (ev) { keys[ev.key.toLowerCase()] = false; });
+cv.addEventListener('touchstart', function (ev) {
+  const r = cv.getBoundingClientRect(), t = ev.touches[0];
+  touchVec = { x: (t.clientX - r.left) / r.width - 0.5, y: (t.clientY - r.top) / r.height - 0.5 };
+  const m = Math.sqrt(touchVec.x * touchVec.x + touchVec.y * touchVec.y) || 1;
+  touchVec.x /= m; touchVec.y /= m;
+}, { passive: true });
+cv.addEventListener('touchend', function () { touchVec = null; interact(); }, { passive: true });
+/* ---------------- boot + loop ---------------- */
+loadGame();
+let lastTs = 0;
+function frame(ts) {
+  const dt = Math.min(0.05, lastTs ? (ts - lastTs) / 1000 : 0.016);
+  lastTs = ts;
+  update(dt);
   render();
-  if(typeof requestAnimationFrame!=='undefined') requestAnimationFrame(loop); }
-if(typeof requestAnimationFrame!=='undefined') requestAnimationFrame(loop);
-/* 供截图管线与自测调用（不影响游玩） */
-if(typeof window!=='undefined') window.__game={S,tasks,landmarks,collectibles,update,render,interact};
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+/* Test/screenshot hook: lets a headless harness pose real scenes. */
+window.__goldenCat = {
+  player: player, game: game, landmarks: landmarks, quests: quests,
+  finds: finds, upgrades: UPGRADES, zones: ZONES, render: render, update: update,
+  counts: function () {
+    return { landmarks: landmarks.length, quests: quests.length, finds: finds.length, upgrades: UPGRADES.length, zones: ZONES.length };
+  },
+  pose: function (n) {
+    game.panel = 'none'; player.carrying = -1;
+    quests.forEach(function (q) { if (q.state === 'carrying') q.state = 'open'; });
+    if (n === 1) {
+      player.x = 1120; player.y = 2480; player.mode = 'scooter'; game.dayT = 0.30; game.weather = 'sunny';
+      game.questsDone = 9; game.findsGot = 52; game.landmarksSeen = 17; player.coins = 240;
+      quests[0].state = 'carrying'; player.carrying = 0;
+      say('Parcel for ' + landmarks[quests[0].to].name + ' - ride the ring road!');
+    } else if (n === 2) {
+      player.x = 4680; player.y = 1330; player.mode = 'glider'; game.dayT = 0.42; game.weather = 'snow';
+      game.questsDone = 18; game.findsGot = 96; game.landmarksSeen = 31; player.coins = 410;
+      game.panel = 'map';
+      say('Snowline Village from the glider - map open.');
+    } else if (n === 3) {
+      player.x = 5050; player.y = 3020; player.mode = 'boat'; game.dayT = 0.34; game.weather = 'rainbow';
+      game.questsDone = 27; game.findsGot = 141; game.landmarksSeen = 40; player.coins = 620;
+      quests[3].state = 'carrying'; player.carrying = 3;
+      say('Reed Wetland by sailboat - fireflies aboard!');
+    } else {
+      player.x = 2820; player.y = 2860; player.mode = 'walk'; game.dayT = 0.36; game.weather = 'sunny';
+      game.questsDone = 33; game.findsGot = 168; game.landmarksSeen = 46; player.coins = 880;
+      game.panel = 'upgrades';
+      say('Volcano Spa Isle - codex nearly complete!');
+    }
+    game.messageT = 9;
+    render();
+  }
+};
 </script>
 </body>
 </html>
