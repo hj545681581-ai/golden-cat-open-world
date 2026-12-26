@@ -1,27 +1,37 @@
-# 金渐层大环岛：1猫·7区·48地标·36任务·180收藏的昼夜开放世界
+# Golden Cat Ring Island: 1 cat, 7 zones, 48 landmarks, 36 quests, 180 finds
 
 [![make.fun](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
 [![rank](https://make.fun/badge/best-open-world-game-20261224-0000/hj545681581-ai/golden-cat-open-world/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
 [![reward](https://make.fun/badge/best-open-world-game-20261224-0000/hj545681581-ai/golden-cat-open-world/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
 
-单文件离线开放世界。扮演戴深蓝小鹿围兜的金渐层猫邮差，步行、骑电驴、驾帆船、
-乘滑翔翼与环岛火车穿越港湾镇、向日葵农场、松针森林、红岩峡谷、雪线村、
-湿地芦苇海、火山温泉岛 7 个区域，在昼夜与晴雨雾雪彩虹天气中完成 36 个委托
-（8 主线+20 支线+8 事件）、打卡 48 处地标、收集 180 件收藏、解锁 18 项升级与 3 种结局。
+A single-file offline open world. You are the golden British-shorthair
+postcat in the deep-blue deer bib, delivering parcels around a ring
+island: Harbor Town, Sunflower Farm, Pine Forest, Redrock Canyon,
+Snowline Village, Reed Wetland and Volcano Spa Isle.
 
-## 怎么玩
+Walk, ride a scooter, sail a boat, glide, or take the ring railway.
+Finish 36 quests (main, side and event: deliveries, races, rescues,
+photo runs, collections, escorts and crow-chases), visit 48 named
+landmarks, gather 180 finds, buy 18 upgrades, and watch the day turn
+through sun, cloud, rain, snow and rainbows. One crow wants your
+parcel. Three endings wait: Grand Postcat, Keeper of 180 Treasures,
+and Every Landmark, One Cat.
 
-打开 `game/index.html` 即可游玩，无需联网、无需安装。
-WASD/方向键移动，Shift 冲刺，E 互动/上下载具/交付任务，G 滑翔，
-M 大地图，J 任务日志，U 图鉴升级，B 买升级，H 帮助。进度自动存档。
+## Play
 
-## 参赛入口
+Open `game/index.html` in a desktop browser. No network, no install.
+WASD/arrows move, Shift dashes, E talks / picks up / delivers / boards,
+G toggles the glider, M map, J quest journal, U codex and upgrades,
+B buys the next affordable upgrade, H help. Touch drag steers.
+Progress autosaves in the browser.
 
-`main.ts`（Node 22+）把 `game/` 与 `screenshots/` 复制到输出目录，
-并用 `vendor/makefun-game.ts`（make.fun kit 原样复制）写出 `dossier.json`。
-本地自测：`mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`
+## Entry
 
-本作品为 make.fun 免费比赛
-[Make the best open world game](https://make.fun/bounty/best-open-world-game-20261224-0000)
-的参赛作品，MIT 许可。仓库 About 已设 homepage 为该比赛页、topics 含 makefun；
-上方徽章链接已指向 hj545681581-ai/golden-cat-open-world。
+`main.ts` (Node 22+) copies `game/` and `screenshots/` to the output
+directory and writes `dossier.json` with the kit's vendored
+`vendor/makefun-game.ts`. Local check:
+`mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`
+
+Built for the free make.fun bounty
+[Make the best open world game](https://make.fun/bounty/best-open-world-game-20261224-0000).
+MIT licensed.
